@@ -17,7 +17,9 @@
       "area": "San Francisco"
     },
     "category": [
-      "kite"
+      "kite",
+      "windsurf",
+      "wing"
     ],
     "tier": "curated",
     "source_refs": []
@@ -146,7 +148,8 @@
       "area": "East Bay"
     },
     "category": [
-      "kite"
+      "windsurf",
+      "wing"
     ],
     "tier": "curated",
     "source_refs": []
@@ -179,7 +182,9 @@
     "lat": 37.7562,
     "lon": -122.5102,
     "slug": "ocean-beach",
-    "aliases": [],
+    "aliases": [
+      "ob"
+    ],
     "region": {
       "country": "US",
       "state": "CA",
@@ -206,7 +211,9 @@
       "area": "San Francisco"
     },
     "category": [
-      "kite"
+      "kite",
+      "windsurf",
+      "wing"
     ],
     "tier": "curated",
     "source_refs": []
@@ -226,7 +233,8 @@
       "area": "East Bay"
     },
     "category": [
-      "kite"
+      "kite",
+      "wing"
     ],
     "tier": "curated",
     "source_refs": []
@@ -292,7 +300,8 @@
       "area": "San Francisco"
     },
     "category": [
-      "kite"
+      "windsurf",
+      "wing"
     ],
     "tier": "curated",
     "source_refs": []
@@ -310,7 +319,9 @@
       "area": "Peninsula"
     },
     "category": [
-      "kite"
+      "kite",
+      "windsurf",
+      "wing"
     ],
     "tier": "curated",
     "source_refs": []
@@ -335,5 +346,93 @@
     ],
     "tier": "curated",
     "source_refs": []
+  },
+  {
+    "id": "spot_01M0ZQJKSY9XQ2944SWCKNMCS6",
+    "name": "Long Beach",
+    "lat": 13.058631,
+    "lon": -59.49784,
+    "slug": "long-beach-bb",
+    "aliases": [
+      "long bay"
+    ],
+    "region": {
+      "country": "BB",
+      "state": null,
+      "area": null
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": [
+      "windchaser:spots:142"
+    ]
+  },
+  {
+    "id": "spot_01M0ZQJKSYHCV4N0SERWQPD1T9",
+    "name": "Long Beach",
+    "lat": 49.0667,
+    "lon": -125.7468,
+    "slug": "long-beach-bc",
+    "aliases": [
+      "vancouver island long beach"
+    ],
+    "region": {
+      "country": "CA",
+      "state": "BC",
+      "area": "Vancouver Island"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "community",
+    "source_refs": [
+      "windchaser:spots:1518",
+      "kiteforum:spot/vancouver_island___long_beach"
+    ]
+  },
+  {
+    "id": "spot_01M12P1KREC8N09T0RD4J9NJH8",
+    "name": "Long Beach",
+    "lat": 33.752081,
+    "lon": -118.13506,
+    "slug": "long-beach-ca-us",
+    "aliases": [
+      "belmont shore"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "socal"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M0ZQJKTK0HP4M70094V88992",
+    "name": "Long Beach",
+    "lat": 40.5827,
+    "lon": -73.6514,
+    "slug": "long-beach-ny-us",
+    "aliases": [
+      "long beach56"
+    ],
+    "region": {
+      "country": "US",
+      "state": "NY",
+      "area": null
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "community",
+    "source_refs": [
+      "windchaser:spots:456",
+      "kiteforum:spot/long_beach56"
+    ]
   }
 ]
