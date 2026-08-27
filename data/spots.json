@@ -1,0 +1,339 @@
+[
+  {
+    "id": "spot_01KYNZEV3KAV8XM7X1BEY2YJSZ",
+    "name": "Crissy Field",
+    "lat": 37.8043,
+    "lon": -122.4658,
+    "slug": "crissy-field",
+    "aliases": [
+      "crissy",
+      "crissy fields",
+      "golden gate bridge",
+      "crissy field / golden gate bridge"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "San Francisco"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3K60P0TCNX7QQHAE71",
+    "name": "Third Avenue (Upper Launch)",
+    "lat": 37.574297,
+    "lon": -122.284132,
+    "slug": "third-avenue-upper",
+    "aliases": [
+      "third avenue",
+      "3rd avenue",
+      "3rd ave",
+      "third ave",
+      "third"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "Peninsula"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M0B7P25SHGCVVM9425E9811P",
+    "name": "Third Avenue (Lower Launch)",
+    "lat": 37.573522,
+    "lon": -122.279242,
+    "slug": "third-avenue-lower",
+    "aliases": [
+      "third avenue",
+      "3rd avenue",
+      "3rd ave",
+      "third ave",
+      "third"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "Peninsula"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3K2X5CVJ35KWH1PZQ8",
+    "name": "Sherman Island",
+    "lat": 38.0455,
+    "lon": -121.753,
+    "slug": "sherman-island",
+    "aliases": [
+      "sherman"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "Delta"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KV5G7NSWDGSQCCTD0",
+    "name": "Alameda (Crown Beach)",
+    "lat": 37.772,
+    "lon": -122.29,
+    "slug": "alameda",
+    "aliases": [
+      "alameda",
+      "crown beach"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "East Bay"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KKT8V2QVCTTDYHDVA",
+    "name": "Waddell Creek",
+    "lat": 37.093,
+    "lon": -122.276,
+    "slug": "waddell-creek",
+    "aliases": [
+      "waddell"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "Santa Cruz Coast"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KV9JQABP1PSDYZMYD",
+    "name": "Berkeley Marina",
+    "lat": 37.865,
+    "lon": -122.317,
+    "slug": "berkeley-marina",
+    "aliases": [
+      "berkeley"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "East Bay"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KQ0Y0M13K781PM0NW",
+    "name": "A4 Pond (Sunnyvale)",
+    "lat": 37.4193,
+    "lon": -122.007,
+    "slug": "a4-pond",
+    "aliases": [
+      "a4 pond",
+      "a4",
+      "pond a4"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "South Bay"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3K1QT2VZGADJZJRM8R",
+    "name": "Ocean Beach",
+    "lat": 37.7562,
+    "lon": -122.5102,
+    "slug": "ocean-beach",
+    "aliases": [],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "San Francisco"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3K72BP9183PNB0QXFT",
+    "name": "Treasure Island",
+    "lat": 37.832452,
+    "lon": -122.373265,
+    "slug": "treasure-island",
+    "aliases": [
+      "ti"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "San Francisco"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KYPNSMPH312BGK39B",
+    "name": "Marina Bay (Richmond)",
+    "lat": 37.9083,
+    "lon": -122.351,
+    "slug": "marina-bay",
+    "aliases": [
+      "marina bay"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "East Bay"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KQ06X74C12HNCWVK5",
+    "name": "Race Track (Albany Beach)",
+    "lat": 37.8886,
+    "lon": -122.3165,
+    "slug": "race-track",
+    "aliases": [
+      "race track",
+      "racetrack",
+      "albany beach",
+      "albany bulb",
+      "dog beach"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "East Bay"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KBTFET07W6BBJVPG1",
+    "name": "Toll Plaza (Radio Beach)",
+    "lat": 37.8257,
+    "lon": -122.317,
+    "slug": "toll-plaza",
+    "aliases": [
+      "toll plaza",
+      "radio beach",
+      "royce beach"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "East Bay"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01KYNZEV3KYP40HZH3T9D2EE6Z",
+    "name": "Candlestick Point",
+    "lat": 37.709199,
+    "lon": -122.382379,
+    "slug": "candlestick-point",
+    "aliases": [
+      "candlestick"
+    ],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "San Francisco"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M0B6SKWKQH03ZTQHV9JQV3S8",
+    "name": "Coyote Point",
+    "lat": 37.589167,
+    "lon": -122.327969,
+    "slug": "coyote-point",
+    "aliases": [],
+    "region": {
+      "country": "US",
+      "state": "CA",
+      "area": "Peninsula"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M0GEKAYBH9JFPDNE43HXQQEN",
+    "name": "Lake Garda",
+    "lat": 45.75383,
+    "lon": 10.751858,
+    "slug": "lake-garda",
+    "aliases": [
+      "lago di garda",
+      "campione del garda"
+    ],
+    "region": {
+      "country": "IT",
+      "state": "Lombardia",
+      "area": "Lake Garda"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  }
+]
