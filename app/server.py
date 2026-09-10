@@ -13,6 +13,7 @@ import httpx
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
+from app.audit import TrafficLog
 from app.forecast import ATTRIBUTION, ForecastUnavailable, fetch_forecast
 from app.models import GeoBias, Tier
 from app.resolver import resolve
@@ -23,6 +24,8 @@ PORT = 9463
 HOST = "0.0.0.0"
 
 MAX_SPOTS_PER_REQUEST = 25
+
+TRAFFIC_LOG = TrafficLog.from_env()
 
 # Normalize the path
 _configured_path = os.environ.get("MCP_PATH", "").strip().strip("/")
@@ -100,9 +103,18 @@ def _locate(query: SpotQuery, bias: GeoBias | None) -> tuple[dict | None, dict |
 
     Resolution is local with no network call.
     """
+    near = (bias.lat, bias.lon) if bias is not None else None
     candidates = resolve(query.name, bias=bias, limit=1)
+
     if candidates:
         best = candidates[0]
+        TRAFFIC_LOG.record(
+            query.name,
+            near=near,
+            spot_id=best.spot.id,
+            match_type=best.match_type.value,
+            score=best.score,
+        )
         return {
             "spot": best.spot.name,
             "id": best.spot.id,
@@ -115,6 +127,9 @@ def _locate(query: SpotQuery, bias: GeoBias | None) -> tuple[dict | None, dict |
         }, None
 
     if query.lat is not None and query.lon is not None:
+        TRAFFIC_LOG.record(
+            query.name, near=near, ok=False, error="unresolved: caller coordinates used"
+        )
         return {
             "spot": query.name,
             "lat": query.lat,
@@ -126,6 +141,7 @@ def _locate(query: SpotQuery, bias: GeoBias | None) -> tuple[dict | None, dict |
             ),
         }, None
 
+    TRAFFIC_LOG.record(query.name, near=near, ok=False, error="unresolved")
     return None, _error(
         query.name,
         f"Couldn't resolve {query.name!r} to a location, and no coordinates "
