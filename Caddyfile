@@ -1,0 +1,5 @@
+# Explicit http:// — without the scheme Caddy tries to issue a certificate.
+# The VPS site block replaces this with the real hostname and gets auto-TLS.
+http://wind.localhost {
+	reverse_proxy mcp:9463
+}

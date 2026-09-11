@@ -1,0 +1,8 @@
+.venv/
+.git/
+.jj/
+__pycache__/
+*.pyc
+*.db*
+.env
+tests/
