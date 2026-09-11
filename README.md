@@ -1,0 +1,129 @@
+# wind-spots
+
+An [MCP](https://modelcontextprotocol.io) server that returns live wind
+forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
+"racetrack", "crissy" — to launch coordinates, then fetches conditions from
+[Open-Meteo](https://open-meteo.com).
+
+## Layout
+
+| File | Description |
+|---|---|
+| `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `resolve()` were an HTTP call. |
+| `app/gazetteer.py` | Reads `data/spots.json` once at import into name/alias dicts plus a flat tuple for fuzzy. No SQLite, no build step. |
+| `app/resolver.py` | `resolve(query, bias) → ranked candidates`. Exact → alias → fuzzy, all three, deduped by spot id. Makes no network call. |
+| `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
+| `app/audit.py` | Writes one row per resolution attempt to SQLite. Misses are the point. |
+| `app/server.py` | MCP glue. One tool, per-spot error isolation, nothing else. |
+
+Two rules keep it composable: **resolution knows nothing about weather, and
+forecast knows nothing about spot names.** Domain logic does not belong in
+`server.py`.
+
+## Run it locally
+
+```bash
+cp .env.example .env          # set PUBLIC_HOST=wind.localhost
+docker compose up -d --build
+curl -i http://wind.localhost/mcp
+```
+
+A **400 "Missing session ID"** is success — a plain GET isn't a valid MCP
+handshake, but it proves the route is mounted and the Host guard passed.
+
+Then point [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+at `http://wind.localhost/mcp` (transport: Streamable HTTP).
+
+Tests run on the host, not in the container:
+
+```bash
+.venv/bin/python -m pytest -q     # 61 tests, all offline
+```
+
+## The tool
+
+`get_wind_forecast(spots, hours=6, near=None)`
+
+`spots` is a list of names, or `{name, lat, lon}` objects for places the
+gazetteer doesn't know. `near` is a coarse position used **only** to choose
+between places that share a name — it orders candidates and never filters one
+out. Every spot answers independently; one failure returns an error in that
+spot's slot and never affects the others. Max 25 per call, overflow returned as
+per-spot errors rather than dropped.
+
+Three response shapes, distinguishable by key presence alone:
+
+| | `forecast` | `id`/`match_type` | `error` |
+|---|---|---|---|
+| resolved spot | yes | yes | no |
+| caller coordinates | yes | no — plus a `note` | no |
+| failure | no | no | yes |
+
+**Resolution always runs, even when the caller supplies coordinates.** A known
+name wins with its own hand-placed coordinates; the caller's are a fallback for
+names nothing resolves. That is deliberate twice over — curated launch points
+are the product, and running every name through the resolver is what puts
+misses in the log.
+
+## Spot data
+
+`data/spots.json` is the source of truth. Adding a spot is adding a row — never
+a conditional in the resolver. Coordinates are launch/riding points placed by
+hand.
+
+The ULIDs are forever. Never re-mint or reformat them — every traffic-log row
+and future cross-reference keys off them.
+
+## Traffic log
+
+Every resolution attempt writes a row to SQLite: query, coarse `near`, matched
+spot, match type, score, and whether it resolved. A query that resolves to
+nothing is a folk name the gazetteer hasn't learned, and it is invisible unless
+something writes it down.
+
+```bash
+docker compose exec mcp python -c "import sqlite3; print(*sqlite3.connect('/var/lib/wind/traffic.db').execute('select query,near,match_type,score,ok,error from calls'), sep='\n')"
+```
+
+Coordinates are rounded to one decimal (~11 km) before they are stored — only a
+region is ever used, so only a region is written down.
+
+Unlike everything else, **this file cannot be regenerated.** It lives on the
+`winddata` volume, never in the image, and there is currently no backup. One
+volume, one box.
+
+`TRAFFIC_LOG=off` disables it; `TRAFFIC_LOG=<path>` sends it elsewhere.
+
+## Deployment
+
+Docker Compose on a VPS, with Caddy terminating TLS. The app container
+publishes no ports — the compose network is the only way in.
+
+`.env` on the server:
+
+```
+MCP_PATH=mcp/<generated>      # python3 -c "import secrets; print(secrets.token_urlsafe(24))"
+PUBLIC_HOST=wind.example.com  # must match the Caddyfile site block exactly
+```
+
+**There is no auth.** `MCP_PATH` is enough of a credential for now, and anyone
+with the URL gets wind numbers and gazetteer coordinates and spends this box's
+Open-Meteo quota. Rotating `MCP_PATH` is the only revocation lever short of
+`docker compose down`.
+
+`Caddyfile` holds both site blocks — local and production. Caddy routes on the
+Host header, so each environment matches its own and nothing is swapped at
+deploy time.
+
+Add `https://<PUBLIC_HOST><MCP_PATH>` as a custom connector — both values come
+from `.env` on the server. That URL is the only one it answers on; every other
+path is a 404.
+
+Then just ask: *"is Crissy on right now?"*, *"wind at 3rd ave and Sherman
+tomorrow morning?"* The client calls the tool on its own.
+
+## Attribution
+
+Weather data by [Open-Meteo](https://open-meteo.com) (no API key required),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Every response
+carries the credit, so it travels with the data rather than living only here.
