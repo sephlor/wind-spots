@@ -181,7 +181,7 @@ def test_load_spots_reports_every_bad_row_with_file_and_row(tmp_path):
     bad = {**VALID_ROW, "id": "spot_BAD", "lat": "north"}
     path = _write(tmp_path, [VALID_ROW, bad, "not an object"])
     with pytest.raises(SpotDataError) as caught:
-        load_spots(path)
+        load_spots([path])
     message = str(caught.value)
     assert "spots.json row 1 (spot_BAD): lat must be a number" in message
     assert "spots.json row 2: a spot must be an object" in message
@@ -190,11 +190,11 @@ def test_load_spots_reports_every_bad_row_with_file_and_row(tmp_path):
 def test_load_spots_rejects_a_file_that_is_not_a_list(tmp_path):
     path = _write(tmp_path, VALID_ROW)
     with pytest.raises(SpotDataError, match="must be a JSON list of spots"):
-        load_spots(path)
+        load_spots([path])
 
 
 def test_load_spots_rejects_invalid_json(tmp_path):
     path = tmp_path / "spots.json"
     path.write_text("[{", encoding="utf-8")
     with pytest.raises(SpotDataError, match="not valid JSON"):
-        load_spots(path)
+        load_spots([path])

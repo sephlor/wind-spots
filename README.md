@@ -10,7 +10,7 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | File | Description |
 |---|---|
 | `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. `Spot` and `Region` validate their fields on construction; `Spot.from_dict()` is the strict reader for data rows. |
-| `app/gazetteer.py` | `load_spots()` reads `data/spots.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes it into name/alias dicts plus a flat tuple for fuzzy matching. |
+| `app/gazetteer.py` | `load_spots()` reads every `data/*.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes them into name/alias dicts plus a flat tuple for fuzzy matching. |
 | `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. |
 | `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
 | `app/audit.py` | Writes one row per resolution attempt to SQLite. Misses are the point. |
@@ -71,16 +71,24 @@ Three response shapes, distinguishable by key presence alone:
 | failure | no | no | yes |
 
 **Resolution always runs, even when the caller supplies coordinates.** A known
-name wins with its own hand-placed coordinates; the caller's are a fallback for
-names nothing resolves. That is deliberate twice over — curated launch points
+name wins with its own launch coordinates; the caller's are a fallback for
+names nothing resolves. That is deliberate twice over — known launch points
 are the product, and running every name through the resolver is what puts
 misses in the log.
 
 ## Spot data
 
-`data/spots.json` is the source of truth. Adding a spot is adding a row — never
-a conditional in the resolver. Coordinates are launch/riding points placed by
-hand.
+Every `*.json` file in `data/` is loaded into the corpus. To add a spot just
+add a row.
+
+| File | Spots | `tier` |
+|---|---|---|
+| `data/spots.json` | Hand-picked; most coordinates placed by hand at the launch. | mostly `curated`, a few `community` |
+| `data/community.json` | Imported from a community-maintained map list (`source_refs` names it). | `community` |
+| `data/windchaser.json` | Imported from Windchaser (`source_refs` holds the Windchaser spot id). | `community` |
+
+`tier` travels with every resolved spot, so a caller can tell curated
+coordinates from community ones.
 
 The ULIDs are forever. Never re-mint or reformat them — every traffic-log row
 and future cross-reference keys off them.

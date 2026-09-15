@@ -9,18 +9,32 @@ load; if they don't, test_every_row_is_a_valid_spot says why.
 """
 
 import asyncio
-import json
 import re
 
 import pytest
 
-from app.gazetteer import DATA_PATH, Gazetteer, SpotDataError, load_spots, normalize
+from app.gazetteer import (
+    Gazetteer,
+    SpotDataError,
+    load_rows,
+    load_spots,
+    normalize,
+    source_paths,
+)
 from app.models import GeoBias, MatchType
 from app.resolver import Resolver
 
 # --- inputs ---------------------------------------------------------------
 
-ROWS = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+def _raw_rows() -> list:
+    """Every row as stored. Empty if a file won't parse; the load tests say why."""
+    try:
+        return load_rows()
+    except SpotDataError:
+        return []
+
+
+ROWS = _raw_rows()
 
 # `spot_` + a 26-character Crockford base32 ULID (no I, L, O, U).
 ID_PATTERN = re.compile(r"^spot_[0-9A-HJKMNP-TV-Z]{26}$")
@@ -57,9 +71,18 @@ def test_the_data_is_not_empty():
     assert ROWS
 
 
+@pytest.mark.parametrize("path", source_paths(), ids=lambda p: p.name)
+def test_every_corpus_file_is_a_non_empty_list(path):
+    try:
+        rows = load_rows([path])
+    except SpotDataError as exc:
+        pytest.fail(str(exc), pytrace=False)
+    assert rows, f"{path.name} is empty"
+
+
 def test_every_row_is_a_valid_spot():
     """Fields, types and ranges, as `Spot.from_dict` checks them on load. The
-    failure lists every bad row."""
+    failure lists every bad row in every file."""
     try:
         load_spots()
     except SpotDataError as exc:

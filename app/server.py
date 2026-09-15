@@ -53,8 +53,8 @@ class SpotQuery:
 
     `lat`/`lon` are a fallback for names this server has never heard of. If
     `name` does match a known spot, that spot's own coordinates win -- they
-    were placed by hand at the launch, and a caller's approximation of the
-    same place is not an improvement.
+    mark the launch, and a caller's approximation of the same place is not an
+    improvement.
     """
 
     name: str
@@ -199,8 +199,8 @@ async def get_wind_forecast(
 
     - Use the PLAIN STRING form by default, for every name you have not already
       been told this tool cannot resolve. This is the form that lets the tool
-      recognize a spot and use its hand-placed launch coordinates, which are
-      better than any coordinates you could supply.
+      recognize a spot and use its own launch coordinates, which are better
+      than any coordinates you could supply.
     - Use the OBJECT form when a spot comes back unresolved and you know roughly
       where it is, or when the user has given you coordinates directly. Supply
       approximate lat/lon from your own knowledge -- one or two decimal places

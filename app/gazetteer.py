@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from app.models import Spot
 
-DATA_PATH = pathlib.Path(__file__).resolve().parent.parent / "data" / "spots.json"
+DATA_DIR = pathlib.Path(__file__).resolve().parent.parent / "data"
 
 
 def normalize(text: str) -> str:
@@ -24,26 +24,50 @@ class SpotDataError(ValueError):
     """
 
 
-def load_spots(path: pathlib.Path | None = None) -> tuple[Spot, ...]:
+def source_paths() -> list[pathlib.Path]:
     """
-    Read the corpus into Spots, rejecting malformed rows (see `Spot.from_dict`).
+    The corpus files, in a stable order.
     """
-    path = path or DATA_PATH
+    return sorted(DATA_DIR.glob("*.json"))
+
+
+def _read_file(path: pathlib.Path) -> list:
+    """
+    One corpus file's rows. Raises SpotDataError unless it is a JSON list.
+    """
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise SpotDataError(f"{path.name}: not valid JSON ({exc})") from None
     if not isinstance(rows, list):
         raise SpotDataError(f"{path.name}: must be a JSON list of spots, got {type(rows).__name__}")
+    return rows
 
+
+def load_rows(paths: list[pathlib.Path] | None = None) -> list:
+    """
+    Raw JSON rows from every corpus file, concatenated.
+    """
+    rows: list = []
+    for path in source_paths() if paths is None else paths:
+        rows.extend(_read_file(path))
+    return rows
+
+
+def load_spots(paths: list[pathlib.Path] | None = None) -> tuple[Spot, ...]:
+    """
+    Read the corpus into Spots, rejecting malformed rows (see `Spot.from_dict`).
+    Every bad row, in every file, is reported in one SpotDataError.
+    """
     spots: list[Spot] = []
     errors: list[str] = []
-    for index, row in enumerate(rows):
-        try:
-            spots.append(Spot.from_dict(row))
-        except (ValueError, TypeError) as exc:
-            label = row.get("id") if isinstance(row, dict) else None
-            errors.append(f"{path.name} row {index}" + (f" ({label})" if label else "") + f": {exc}")
+    for path in source_paths() if paths is None else paths:
+        for index, row in enumerate(_read_file(path)):
+            try:
+                spots.append(Spot.from_dict(row))
+            except (ValueError, TypeError) as exc:
+                label = row.get("id") if isinstance(row, dict) else None
+                errors.append(f"{path.name} row {index}" + (f" ({label})" if label else "") + f": {exc}")
     if errors:
         raise SpotDataError("malformed spots:\n  " + "\n  ".join(errors))
     return tuple(spots)
