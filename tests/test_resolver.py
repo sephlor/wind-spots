@@ -1,77 +1,147 @@
 """
-Test resolver behaviour
+Resolver behaviour on a small fixed corpus.
 """
+
+import asyncio
+import json
+import pathlib
 
 import pytest
 
-from app.models import GeoBias
+from app.gazetteer import Gazetteer
+from app.models import GeoBias, MatchType, Region, Spot, Tier
 from app.resolver import (
     ALIAS_SCORE,
     EXACT_SCORE,
     FUZZY_SCORE_CEILING,
     FUZZY_SCORE_FLOOR,
+    Resolver,
     haversine_km,
-    resolve,
 )
 
-def _ids(candidates):
-    return {candidate.spot.id for candidate in candidates}
+# --- spots fixture ---------------------------------------------------------
 
-def _names(candidates):
-    return [candidate.spot.name for candidate in candidates]
+CRISSY_FIELD = Spot(
+    id="crissy-field", name="Crissy Field", lat=37.8043, lon=-122.4658,
+    slug="crissy-field", aliases=("crissy", "crissy fields"),
+    region=Region("US", "CA", "San Francisco"), tier=Tier.CURATED,
+)
 
-def _slugs(candidates):
-    return [candidate.spot.slug for candidate in candidates]
+# Two nearby launches
+THIRD_AVE_ALIASES = ("third avenue", "3rd avenue", "3rd ave", "third ave", "third")
+THIRD_AVE_UPPER = Spot(
+    id="third-avenue-upper", name="Third Avenue (Upper Launch)", lat=37.574297, lon=-122.284132,
+    slug="third-avenue-upper", aliases=THIRD_AVE_ALIASES,
+    region=Region("US", "CA", "Peninsula"), tier=Tier.CURATED,
+)
+THIRD_AVE_LOWER = Spot(
+    id="third-avenue-lower", name="Third Avenue (Lower Launch)", lat=37.573522, lon=-122.279242,
+    slug="third-avenue-lower", aliases=THIRD_AVE_ALIASES,
+    region=Region("US", "CA", "Peninsula"), tier=Tier.CURATED,
+)
 
-# --- the homonyms ----------------------------------------------------------
+# Homonyms
+LONG_BEACH_BB = Spot(
+    id="long-beach-bb", name="Long Beach", lat=13.058631, lon=-59.49784,
+    slug="long-beach-bb", aliases=("long bay",), region=Region("BB"), tier=Tier.CURATED,
+)
+LONG_BEACH_BC = Spot(
+    id="long-beach-bc", name="Long Beach", lat=49.0667, lon=-125.7468,
+    slug="long-beach-bc", aliases=("vancouver island long beach",),
+    region=Region("CA", "BC", "Vancouver Island"), tier=Tier.COMMUNITY,
+)
+LONG_BEACH_CA = Spot(
+    id="long-beach-ca-us", name="Long Beach", lat=33.7521, lon=-118.1351,
+    slug="long-beach-ca-us", aliases=("belmont shore",),
+    region=Region("US", "CA", "socal"), tier=Tier.CURATED,
+)
+LONG_BEACH_NY = Spot(
+    id="long-beach-ny-us", name="Long Beach", lat=40.5827, lon=-73.6514,
+    slug="long-beach-ny-us", region=Region("US", "NY"), tier=Tier.COMMUNITY,
+)
 
-THIRD_AVE = "3rd ave"
+SPOTS = (
+    CRISSY_FIELD,
+    THIRD_AVE_UPPER,
+    THIRD_AVE_LOWER,
+    LONG_BEACH_BB,
+    LONG_BEACH_BC,
+    LONG_BEACH_CA,
+    LONG_BEACH_NY,
+)
+
+LONG_BEACH_SLUGS = {spot.slug for spot in (LONG_BEACH_BB, LONG_BEACH_BC, LONG_BEACH_CA, LONG_BEACH_NY)}
+
+# --- where a query is asked from ------------------------------------------
+
 EAST_OF_BOTH = GeoBias(lat=37.57, lon=-122.20)
 WEST_OF_BOTH = GeoBias(lat=37.57, lon=-122.40)
 FAR_AWAY = GeoBias(lat=-33.87, lon=151.21)  # Sydney
-
-LONG_BEACH = "Long Beach"
-LONG_BEACH_SLUGS = {"long-beach-bb", "long-beach-bc", "long-beach-ca-us", "long-beach-ny-us"}
 NEAR_BARBADOS = GeoBias(lat=13.1, lon=-59.5)
 NEAR_VANCOUVER_ISLAND = GeoBias(lat=49.1, lon=-125.7)
 NEAR_SOCAL = GeoBias(lat=33.8, lon=-118.1)
 NEAR_NEW_YORK = GeoBias(lat=40.6, lon=-73.7)
+BAY_AREA = GeoBias(lat=37.8, lon=-122.3)
+
+# --- helpers --------------------------------------------------------------
+
+RESOLVER = Resolver(Gazetteer(SPOTS))
+
+
+def _resolve(query, **kwargs):
+    """Run Resolver.resolve to completion, like `_run` in test_forecast."""
+    return asyncio.run(RESOLVER.resolve(query, **kwargs))
+
+
+def _ids(candidates):
+    return {candidate.spot.id for candidate in candidates}
+
+
+def _names(candidates):
+    return [candidate.spot.name for candidate in candidates]
+
+
+def _slugs(candidates):
+    return [candidate.spot.slug for candidate in candidates]
+
 
 # --- the layers ------------------------------------------------------------
 
 def test_exact_name_scores_highest():
-    hits = resolve("Crissy Field")
+    hits = _resolve("Crissy Field")
     assert hits[0].spot.name == "Crissy Field"
     assert hits[0].score == EXACT_SCORE
+    assert hits[0].match_type is MatchType.EXACT
 
 
 def test_alias_resolves_to_its_spot():
-    hits = resolve("crissy")
+    hits = _resolve("crissy")
     assert hits[0].spot.name == "Crissy Field"
     assert hits[0].score == ALIAS_SCORE
+    assert hits[0].match_type is MatchType.ALIAS
 
 
-def test_a_long_beach_alias_beats_the_ambiguous_name():
-    hits = resolve("belmont shore", limit=50)
+def test_an_alias_returns_only_its_own_spot():
+    hits = _resolve("belmont shore", limit=50)
     assert _slugs(hits) == ["long-beach-ca-us"]
     assert hits[0].score == ALIAS_SCORE
 
 
 def test_typo_falls_to_fuzzy_and_stays_in_band():
-    hits = resolve("crissy feild")
+    hits = _resolve("crissy feild")
     assert hits[0].spot.name == "Crissy Field"
     assert FUZZY_SCORE_FLOOR <= hits[0].score <= FUZZY_SCORE_CEILING
 
 
 def test_a_miss_is_an_empty_list():
     """Never raises, never None -- 'no idea' is []."""
-    assert resolve("zzzz not a place") == []
-    assert resolve("   ") == []
-    assert resolve("") == []
+    assert _resolve("zzzz not a place") == []
+    assert _resolve("   ") == []
+    assert _resolve("") == []
 
 
 def test_scores_are_ordered_descending():
-    hits = resolve(THIRD_AVE)
+    hits = _resolve("3rd ave")
     assert hits == sorted(hits, key=lambda c: -c.score)
 
 
@@ -96,25 +166,15 @@ def test_haversine_matches_a_known_distance():
 # --- bias ------------------------------------------------------------------
 
 def test_bias_orders_but_never_removes():
-    unbiased = resolve(THIRD_AVE, limit=50)
-    biased = resolve(THIRD_AVE, bias=FAR_AWAY, limit=50)
-    assert _ids(biased) == _ids(unbiased)
-
-
-def test_bias_never_removes_for_any_corpus_query():
-    """Same invariant, swept across every canonical name in the corpus, so a
-    future ranking change can't quietly drop candidates for one query shape."""
-    from app.gazetteer import GAZETEER
-
-    for spot in GAZETEER.spots:
-        unbiased = resolve(spot.name, limit=50)
-        biased = resolve(spot.name, bias=FAR_AWAY, limit=50)
-        assert _ids(biased) == _ids(unbiased), f"bias dropped candidates for {spot.name!r}"
+    for query in ["3rd ave", "Long Beach", *(spot.name for spot in SPOTS)]:
+        unbiased = _resolve(query, limit=None)
+        biased = _resolve(query, bias=FAR_AWAY, limit=None)
+        assert _ids(biased) == _ids(unbiased), query
 
 
 def test_bias_breaks_a_tie_by_proximity():
-    from_east = _names(resolve(THIRD_AVE, bias=EAST_OF_BOTH))
-    from_west = _names(resolve(THIRD_AVE, bias=WEST_OF_BOTH))
+    from_east = _names(_resolve("3rd ave", bias=EAST_OF_BOTH))
+    from_west = _names(_resolve("3rd ave", bias=WEST_OF_BOTH))
 
     assert "Lower" in from_east[0], from_east
     assert "Upper" in from_west[0], from_west
@@ -122,27 +182,27 @@ def test_bias_breaks_a_tie_by_proximity():
 
 
 def test_bias_populates_distance_and_absence_leaves_it_none():
-    for candidate in resolve(THIRD_AVE, bias=EAST_OF_BOTH):
+    for candidate in _resolve("3rd ave", bias=EAST_OF_BOTH):
         assert candidate.distance_km is not None
         assert candidate.distance_km >= 0
 
-    for candidate in resolve(THIRD_AVE):
+    for candidate in _resolve("3rd ave"):
         assert candidate.distance_km is None
 
 
 def test_bias_does_not_outrank_score():
     """Proximity is a tiebreaker, not a promotion."""
-    hits = resolve("crissy", bias=FAR_AWAY, limit=50)
+    hits = _resolve("crissy", bias=FAR_AWAY, limit=50)
     assert hits[0].score == ALIAS_SCORE
 
 
 def test_ranking_without_bias_is_unchanged_by_the_distance_term():
-    hits = resolve(THIRD_AVE)
+    hits = _resolve("3rd ave")
     assert _names(hits) == sorted(_names(hits))
 
 
 def test_all_four_long_beaches_come_back_unbiased():
-    hits = resolve(LONG_BEACH, limit=50)
+    hits = _resolve("Long Beach", limit=50)
     assert set(_slugs(hits)) == LONG_BEACH_SLUGS
     assert {candidate.score for candidate in hits} == {EXACT_SCORE}
 
@@ -150,23 +210,22 @@ def test_all_four_long_beaches_come_back_unbiased():
 @pytest.mark.parametrize(
     "bias, expected_slug",
     [
-        (NEAR_BARBADOS, "long-beach-bb"),
-        (NEAR_VANCOUVER_ISLAND, "long-beach-bc"),
-        (NEAR_SOCAL, "long-beach-ca-us"),
-        (NEAR_NEW_YORK, "long-beach-ny-us"),
+        (NEAR_BARBADOS, LONG_BEACH_BB.slug),
+        (NEAR_VANCOUVER_ISLAND, LONG_BEACH_BC.slug),
+        (NEAR_SOCAL, LONG_BEACH_CA.slug),
+        (NEAR_NEW_YORK, LONG_BEACH_NY.slug),
     ],
 )
 def test_bias_picks_the_local_long_beach(bias, expected_slug):
-    """
-    Tests every bias and expected slug above.
-    """
-    hits = resolve(LONG_BEACH, bias=bias, limit=50)
+    """Each Long Beach leads when asked from near it but the other three still
+    come back."""
+    hits = _resolve("Long Beach", bias=bias, limit=50)
     assert hits[0].spot.slug == expected_slug
     assert set(_slugs(hits)) == LONG_BEACH_SLUGS
 
 
 def test_long_beach_distances_are_ordered_ascending():
-    hits = resolve(LONG_BEACH, bias=NEAR_SOCAL, limit=50)
+    hits = _resolve("Long Beach", bias=NEAR_SOCAL, limit=50)
     distances = [candidate.distance_km for candidate in hits]
     assert distances == sorted(distances)
 
@@ -175,5 +234,44 @@ def test_the_nearest_long_beach_is_essentially_at_the_bias():
     """
     Catches a lat/long swap in `_distance`.
     """
-    hits = resolve(LONG_BEACH, bias=NEAR_SOCAL, limit=50)
+    hits = _resolve("Long Beach", bias=NEAR_SOCAL, limit=50)
     assert hits[0].distance_km < 10
+
+
+# --- serialization ---------------------------------------------------------
+
+def _round_trips(payload):
+    assert json.loads(json.dumps(payload)) == payload
+
+
+@pytest.mark.parametrize("query", ["Crissy Field", "crissy", "crissy feild"])
+def test_candidate_dicts_round_trip_on_every_layer(query):
+    hits = _resolve(query)
+    assert hits
+    for candidate in hits:
+        _round_trips(candidate.as_dict())
+
+
+def test_a_biased_candidate_round_trips_with_its_distance():
+    """`distance_km` is a float or null on the wire, never NaN or inf."""
+    payload = _resolve("Crissy Field", bias=BAY_AREA)[0].as_dict()
+    _round_trips(payload)
+    assert isinstance(payload["distance_km"], float)
+
+
+# --- the separation invariant ----------------------------------------------
+
+APP = pathlib.Path(__file__).resolve().parent.parent / "app"
+RESOLUTION_MODULES = ("models", "gazetteer", "resolver")
+
+
+@pytest.mark.parametrize("module", RESOLUTION_MODULES)
+def test_resolution_does_not_import_forecast(module):
+    source = (APP / f"{module}.py").read_text(encoding="utf-8")
+    assert "app.forecast" not in source
+
+
+def test_forecast_does_not_import_resolution():
+    source = (APP / "forecast.py").read_text(encoding="utf-8")
+    for module in ("gazetteer", "resolver"):
+        assert f"app.{module}" not in source

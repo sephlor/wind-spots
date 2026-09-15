@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
-
-from typing import Any
 from enum import Enum
+from typing import Any
+
 
 class Tier(str, Enum):
     """
@@ -23,6 +23,8 @@ class MatchType(str, Enum):
     ALIAS = "alias"
     FUZZY = "fuzzy"
     GEOCODED = "geocoded"
+
+
 @dataclass(frozen=True)
 class Region:
     """
@@ -70,6 +72,7 @@ class Spot:
             "metadata": self.metadata,
         }
 
+
 @dataclass(frozen=True)
 class Candidate:
     """
@@ -79,7 +82,7 @@ class Candidate:
     spot: Spot
     score: float
     match_type: MatchType
-    source: str 
+    source: str
     distance_km: float | None = None
 
     def as_dict(self) -> dict:
@@ -94,6 +97,7 @@ class Candidate:
             "source": self.source,
             "distance_km": self.distance_km,
         }
+
 
 @dataclass(frozen=True)
 class GeoBias:

@@ -15,8 +15,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from app.audit import TrafficLog
 from app.forecast import ATTRIBUTION, ForecastUnavailable, fetch_forecast
+from app.gazetteer import Gazetteer, load_spots
 from app.models import GeoBias, Tier
-from app.resolver import resolve
+from app.resolver import Resolver
 
 # "WIND" on a phone keypad.
 PORT = 9463
@@ -26,6 +27,8 @@ HOST = "0.0.0.0"
 MAX_SPOTS_PER_REQUEST = 25
 
 TRAFFIC_LOG = TrafficLog.from_env()
+
+RESOLVER = Resolver(Gazetteer(load_spots()))
 
 # Normalize the path
 _configured_path = os.environ.get("MCP_PATH", "").strip().strip("/")
@@ -98,13 +101,15 @@ def _as_query(spot: "SpotQuery | str | dict") -> SpotQuery:
     return spot
 
 
-def _locate(query: SpotQuery, bias: GeoBias | None) -> tuple[dict | None, dict | None]:
+async def _locate(
+    query: SpotQuery, bias: GeoBias | None
+) -> tuple[dict | None, dict | None]:
     """Coordinates for one spot: `(location, None)` or `(None, error)`.
 
     Resolution is local with no network call.
     """
     near = (bias.lat, bias.lon) if bias is not None else None
-    candidates = resolve(query.name, bias=bias, limit=1)
+    candidates = await RESOLVER.resolve(query.name, bias=bias, limit=1)
 
     if candidates:
         best = candidates[0]
@@ -252,7 +257,7 @@ async def get_wind_forecast(
             )
             continue
 
-        located, error = _locate(query, bias)
+        located, error = await _locate(query, bias)
         if error is not None:
             slots[index] = error
         else:

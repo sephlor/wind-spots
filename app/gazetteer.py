@@ -7,15 +7,16 @@ from app.models import Region, Spot, Tier
 
 DATA_PATH = pathlib.Path(__file__).resolve().parent.parent / "data" / "spots.json"
 
+
 def normalize(text: str) -> str:
     """
-    Fold a surface form to its lookup key.
-
+    Fold a surface form to its lookup key: strip accents, casefold, collapse
+    whitespace.
     """
-
     decomposed = unicodedata.normalize("NFD", text)
     unaccented = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return " ".join(unaccented.casefold().split())
+
 
 def _spot(row: dict) -> Spot:
     """
@@ -36,6 +37,7 @@ def _spot(row: dict) -> Spot:
         metadata=row.get("metadata"),
     )
 
+
 def load_spots(path: pathlib.Path | None = None) -> tuple[Spot, ...]:
     """
     Read the corpus into Spots.
@@ -44,9 +46,10 @@ def load_spots(path: pathlib.Path | None = None) -> tuple[Spot, ...]:
         rows = json.load(handle)
     return tuple(_spot(row) for row in rows)
 
+
 class Gazetteer:
     """
-    Immutabel indexes over a fixed set of spots.
+    Immutable indexes over a fixed set of spots.
     """
 
     def __init__(self, spots: tuple[Spot, ...]) -> None:
@@ -67,7 +70,7 @@ class Gazetteer:
                     aliases[key].append(spot)
                     forms.append((key, spot))
 
-        # # Frozen on the way out: these are shared, and a caller that mutated a
+        # Frozen on the way out: these are shared, and a caller that mutated a
         # returned list would corrupt the index for everyone after it.
         self._by_name = {key: tuple(hits) for key, hits in names.items()}
         self._by_alias = {key: tuple(hits) for key, hits in aliases.items()}
@@ -81,6 +84,3 @@ class Gazetteer:
 
     def __len__(self) -> int:
         return len(self.spots)
-    
-# Read once at import
-GAZETEER = Gazetteer(load_spots())
