@@ -1,0 +1,53 @@
+{"utterance": "Crissy Field", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "exact", "notes": "canonical name, as stored"}
+{"utterance": "Sherman Island", "gold_spot_ids": ["spot_01KYNZEV3K2X5CVJ35KWH1PZQ8"], "match": "top", "layer": "exact", "notes": "canonical name, as stored"}
+{"utterance": "coyote point", "gold_spot_ids": ["spot_01M0B6SKWKQH03ZTQHV9JQV3S8"], "match": "top", "layer": "exact", "notes": "canonical name, lowercase"}
+{"utterance": "Lake Garda", "gold_spot_ids": ["spot_01M0GEKAYBH9JFPDNE43HXQQEN"], "match": "top", "layer": "exact", "notes": "canonical name; first non-US curated spot"}
+{"utterance": "3rd ave", "gold_spot_ids": ["spot_01KYNZEV3K60P0TCNX7QQHAE71", "spot_01M0B7P25SHGCVVM9425E9811P"], "match": "all", "notes": "Third Avenue upper and lower launches share the alias; both must be the first two candidates", "limit": 2}
+{"utterance": "third", "gold_spot_ids": ["spot_01KYNZEV3K60P0TCNX7QQHAE71", "spot_01M0B7P25SHGCVVM9425E9811P"], "match": "all", "notes": "Third Avenue upper and lower launches; both should come back"}
+{"utterance": "A4", "gold_spot_ids": ["spot_01KYNZEV3KQ0Y0M13K781PM0NW"], "match": "top", "layer": "alias", "notes": "slang for A4 Pond (Sunnyvale)"}
+{"utterance": "TI", "gold_spot_ids": ["spot_01KYNZEV3K72BP9183PNB0QXFT"], "match": "top", "layer": "alias", "notes": "two-letter initialism for Treasure Island"}
+{"utterance": "dog beach", "gold_spot_ids": ["spot_01KYNZEV3KQ06X74C12HNCWVK5"], "match": "top", "layer": "alias", "notes": "one of several aliases for Race Track (Albany Beach)"}
+{"utterance": "the racetrack", "gold_spot_ids": ["spot_01KYNZEV3KQ06X74C12HNCWVK5"], "match": "top", "layer": "fuzzy", "notes": "article prefix on the 'racetrack' alias; stressor"}
+{"utterance": "Crissy Feild", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "fuzzy", "notes": "ei/ie transposition of 'Field'"}
+{"utterance": "Shermann", "gold_spot_ids": ["spot_01KYNZEV3K2X5CVJ35KWH1PZQ8"], "match": "top", "layer": "fuzzy", "notes": "doubled consonant on the 'sherman' alias"}
+{"utterance": "  CRISSY   FIELD  ", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "exact", "notes": "uppercase plus leading, trailing and internal whitespace"}
+{"utterance": "ocean beach!!", "gold_spot_ids": ["spot_01KYNZEV3K1QT2VZGADJZJRM8R"], "match": "top", "layer": "fuzzy", "notes": "trailing punctuation on the canonical name"}
+{"utterance": "the marina", "gold_spot_ids": ["spot_01KYNZEV3KV9JQABP1PSDYZMYD", "spot_01KYNZEV3KYPNSMPH312BGK39B"], "match": "all", "bias": {"lat": 37.8, "lon": -122.3}, "notes": "Berkeley Marina and Marina Bay (Richmond); stressor. Probably needs the fuzzy layer to accept weaker matches near the bias."}
+{"utterance": "Mount Whitney", "gold_spot_ids": [], "match": "none", "notes": "real place but not water; expect nothing"}
+{"utterance": "the plains of Africa", "gold_spot_ids": [], "match": "none", "notes": "not a resolvable local place; expect nothing"}
+{"utterance": "zzzz not a place", "gold_spot_ids": [], "match": "none", "notes": "nonsense; expect nothing"}
+{"utterance": "belmont shore", "gold_spot_ids": ["spot_01M12P1KREC8N09T0RD4J9NJH8"], "match": "top", "layer": "alias", "notes": "alias of the California Long Beach; only that one should come back"}
+{"utterance": "Long Beach", "gold_spot_ids": ["spot_01M0ZQJKSY9XQ2944SWCKNMCS6", "spot_01M0ZQJKSYHCV4N0SERWQPD1T9", "spot_01M12P1KREC8N09T0RD4J9NJH8", "spot_01M0ZQJKTK0HP4M70094V88992"], "match": "all", "notes": "four places share the name; all four must be the first four candidates", "limit": 4}
+{"utterance": "Long Beach", "gold_spot_ids": ["spot_01M12P1KREC8N09T0RD4J9NJH8"], "match": "top", "layer": "exact", "bias": {"lat": 33.8, "lon": -118.1}, "notes": "homonym asked from SoCal: the California one should lead"}
+{"utterance": "Long Beach", "gold_spot_ids": ["spot_01M0ZQJKTK0HP4M70094V88992"], "match": "top", "layer": "exact", "bias": {"lat": 40.6, "lon": -73.7}, "notes": "homonym asked from New York: the New York one should lead"}
+{"utterance": "crissy", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "alias", "notes": "short form of Crissy Field"}
+{"utterance": "racetrak", "gold_spot_ids": ["spot_01KYNZEV3KQ06X74C12HNCWVK5"], "match": "top", "layer": "fuzzy", "notes": "dropped 'c' in 'racetrack'"}
+{"utterance": "alameda", "gold_spot_ids": ["spot_01KYNZEV3KV5G7NSWDGSQCCTD0"], "match": "top", "layer": "alias", "notes": "city name used for Crown Beach"}
+{"utterance": "radio beach", "gold_spot_ids": ["spot_01KYNZEV3KBTFET07W6BBJVPG1"], "match": "top", "layer": "alias", "notes": "other name for Toll Plaza"}
+{"utterance": "candlestick", "gold_spot_ids": ["spot_01KYNZEV3KYP40HZH3T9D2EE6Z"], "match": "top", "layer": "alias", "notes": "short form of Candlestick Point"}
+{"utterance": "waddel creek", "gold_spot_ids": ["spot_01KYNZEV3KKT8V2QVCTTDYHDVA"], "match": "top", "layer": "fuzzy", "notes": "single 'l' in Waddell"}
+{"utterance": "OB", "gold_spot_ids": ["spot_01KYNZEV3K1QT2VZGADJZJRM8R"], "match": "top", "layer": "alias", "notes": "uppercase alias"}
+{"utterance": "berkeley", "gold_spot_ids": ["spot_01KYNZEV3KV9JQABP1PSDYZMYD"], "match": "top", "layer": "alias", "notes": "city name used for Berkeley Marina"}
+{"utterance": "Crissy Field, San Francisco", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "fuzzy", "notes": "name with a city appended"}
+{"utterance": "the moon", "gold_spot_ids": [], "match": "none", "notes": "not a place on earth; expect nothing"}
+{"utterance": "pizza near me", "gold_spot_ids": [], "match": "none", "notes": "not a place name at all; expect nothing"}
+{"utterance": "Diani Beach", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -4.27976, "lon": 39.5947}, "notes": "Diani Beach. Community spot, Kenya."}
+{"utterance": "Hadicurari Beach", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 12.58564, "lon": -70.04603}, "notes": "Hadicurari Beach. Community spot, Aruba."}
+{"utterance": "Playa El Yaque", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 10.89585, "lon": -63.97468}, "notes": "Playa El Yaque. Community spot, Nueva Esparta, Venezuela."}
+{"utterance": "Praia Principal de Jeri", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -2.79499, "lon": -40.51969}, "notes": "Praia Principal de Jeri. Community spot, 62598-000, Brazil."}
+{"utterance": "Lagoa do Cauípe Cumbuco", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -3.58894, "lon": -38.78002}, "notes": "Lagoa do Cauípe Cumbuco. Community spot, 61617-138, Brazil."}
+{"utterance": "Tatajuba", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -2.8517, "lon": -40.69241}, "notes": "Praia de Tatajuba. Community spot, 62400-000, Brazil."}
+{"utterance": "St. Peter-Ording-Strand", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 54.33286, "lon": 8.59241}, "notes": "St. Peter-Ording-Strand. Community spot, 25826 Sankt Peter-Ording, Germany."}
+{"utterance": "Paros Kite Beach", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 37.03009, "lon": 25.09751}, "notes": "Paros Kite Beach. Community spot, Paros, Greece."}
+{"utterance": "Plage de Kérhillio", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 47.61163, "lon": -3.16869}, "notes": "Plage de Kerhillio, the query adds an accent the name doesn't have. Community spot, Erdeven, France."}
+{"utterance": "Keller Cove", "gold_spot_ids": [], "match": "near", "bias": {"lat": 37.8, "lon": -122.3}, "expect_near": {"lat": 37.9208, "lon": -122.3867, "within_km": 25}, "notes": "Folk name for Keller Beach in Richmond, CA; no spot in data/. Should come back near Richmond once a geocoder exists, but common geocoders may not index this name there, so it may stay failing."}
+{"utterance": "Point Richmond", "gold_spot_ids": [], "match": "near", "bias": {"lat": 37.8, "lon": -122.3}, "expect_near": {"lat": 37.90965, "lon": -122.39053, "within_km": 25}, "notes": "Real place with no spot in data/. Asked from the Bay Area it should come back as Point Richmond, CA, not the Wisconsin one a geocoder lists first. Fails until a geocoder exists."}
+{"utterance": "Lagoa do Cauipe Cumbuco", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -3.58894, "lon": -38.78002}, "notes": "Lagoa do Cauípe Cumbuco, the query drops the accent. Community spot, Brazil."}
+{"utterance": "prea", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -2.81, "lon": -40.4}, "notes": "Prea, lowercase query. Windchaser spot, Ceará, Brazil."}
+{"utterance": "Long Beach", "gold_spot_ids": ["spot_01M0ZQJKSY9XQ2944SWCKNMCS6"], "match": "top", "layer": "exact", "bias": {"lat": 13.1, "lon": -59.5}, "notes": "homonym asked from Barbados: the Barbados one should lead"}
+{"utterance": "Long Beach", "gold_spot_ids": ["spot_01M0ZQJKSYHCV4N0SERWQPD1T9"], "match": "top", "layer": "exact", "bias": {"lat": 49.1, "lon": -125.7}, "notes": "homonym asked from Vancouver Island: the BC one should lead"}
+{"utterance": "Lake Merritt", "gold_spot_ids": [], "match": "none", "bias": {"lat": 37.8, "lon": -122.3}, "notes": "urban lake in Oakland, not a wind spot; expect nothing"}
+{"utterance": "Crater Lake", "gold_spot_ids": [], "match": "none", "notes": "lake in Oregon, not a wind spot; expect nothing"}
+{"utterance": "crissy", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "alias", "bias": {"lat": -33.9, "lon": 151.2}, "notes": "alias asked from Sydney: a far-away bias must not demote the only match"}
+{"utterance": "racetrak", "gold_spot_ids": ["spot_01KYNZEV3KQ06X74C12HNCWVK5"], "match": "top", "layer": "fuzzy", "bias": {"lat": 37.8, "lon": -122.3}, "notes": "typo asked from the Bay Area: the local fuzzy match should lead"}
+{"utterance": "Ilha du Mel", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -25.5414, "lon": -48.2928}, "notes": "Ilha do Mel, do/du typo. Windchaser spot, Brazil."}

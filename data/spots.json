@@ -434,5 +434,64 @@
       "windchaser:spots:456",
       "kiteforum:spot/long_beach56"
     ]
+  },
+  {
+    "id": "spot_01M0ETMR8HVNSWVY92GGY55ZSV",
+    "name": "Praia de Tatajuba",
+    "lat": -2.8517037,
+    "lon": -40.692406299999995,
+    "slug": "praia-de-tatajuba",
+    "aliases": [],
+    "region": {
+      "country": "BR",
+      "state": null,
+      "area": "62400-000"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "community",
+    "source_refs": [
+      "gmaps:list:ZdcjAsErIFJ5gQ747eAnFaxK1hsg9A",
+      "gmaps:feature:/g/12269dwm"
+    ],
+    "metadata": {
+      "kind": "beach",
+      "is_business": false,
+      "address": "Camocim, Ceará, 62400-000, Brazil",
+      "note": null
+    }
+  },
+  {
+    "id": "spot_01M0ZQJKSX0FBH1GJ83WVQDDYE",
+    "name": "Prea",
+    "lat": -2.81,
+    "lon": -40.4,
+    "slug": "prea",
+    "aliases": [],
+    "region": {
+      "country": "BR",
+      "state": null,
+      "area": null
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "community",
+    "source_refs": [
+      "windchaser:spots:106"
+    ],
+    "metadata": {
+      "source": "windchaser:spots",
+      "source_file": "705U6vaX.txt",
+      "source_row_id": "106",
+      "ingested": "2026-08-26",
+      "iso3": "BRA",
+      "airport_code": "JJD",
+      "timezone": "America/Fortaleza",
+      "lat_raw": "-2.81000000",
+      "lon_raw": "-40.40000000",
+      "region_source": "timezone"
+    }
   }
 ]

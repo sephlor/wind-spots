@@ -15,6 +15,7 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
 | `app/audit.py` | Writes one row per resolution attempt to SQLite. Misses are the point. |
 | `app/server.py` | MCP glue. One tool, per-spot error isolation, nothing else. |
+| `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
 
 Two rules keep it composable: **resolution knows nothing about weather, and
 forecast knows nothing about spot names.** Domain logic does not belong in
