@@ -3,7 +3,7 @@ import pathlib
 import unicodedata
 from collections import defaultdict
 
-from app.models import Region, Spot, Tier
+from app.models import Spot
 
 DATA_PATH = pathlib.Path(__file__).resolve().parent.parent / "data" / "spots.json"
 
@@ -18,33 +18,35 @@ def normalize(text: str) -> str:
     return " ".join(unaccented.casefold().split())
 
 
-def _spot(row: dict) -> Spot:
+class SpotDataError(ValueError):
     """
-    Turn one json row into a Spot.
+    The spot data file is malformed. The message lists every bad row.
     """
-    region = row.get("region")
-    return Spot(
-        id=row["id"],
-        name=row["name"],
-        lat=float(row["lat"]),
-        lon=float(row["lon"]),
-        slug=row.get("slug", ""),
-        aliases=tuple(row.get("aliases") or ()),
-        region=Region(**region) if region else None,
-        category=tuple(row.get("category") or ("kite",)),
-        tier=Tier(row.get("tier") or Tier.UNKNOWN.value),
-        source_refs=tuple(row.get("source_refs") or ()),
-        metadata=row.get("metadata"),
-    )
 
 
 def load_spots(path: pathlib.Path | None = None) -> tuple[Spot, ...]:
     """
-    Read the corpus into Spots.
+    Read the corpus into Spots, rejecting malformed rows (see `Spot.from_dict`).
     """
-    with (path or DATA_PATH).open(encoding="utf-8") as handle:
-        rows = json.load(handle)
-    return tuple(_spot(row) for row in rows)
+    path = path or DATA_PATH
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SpotDataError(f"{path.name}: not valid JSON ({exc})") from None
+    if not isinstance(rows, list):
+        raise SpotDataError(f"{path.name}: must be a JSON list of spots, got {type(rows).__name__}")
+
+    spots: list[Spot] = []
+    errors: list[str] = []
+    for index, row in enumerate(rows):
+        try:
+            spots.append(Spot.from_dict(row))
+        except (ValueError, TypeError) as exc:
+            label = row.get("id") if isinstance(row, dict) else None
+            errors.append(f"{path.name} row {index}" + (f" ({label})" if label else "") + f": {exc}")
+    if errors:
+        raise SpotDataError("malformed spots:\n  " + "\n  ".join(errors))
+    return tuple(spots)
 
 
 class Gazetteer:

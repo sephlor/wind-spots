@@ -9,8 +9,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 
 | File | Description |
 |---|---|
-| `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. |
-| `app/gazetteer.py` | `load_spots()` reads `data/spots.json`; `Gazetteer` indexes it into name/alias dicts plus a flat tuple for fuzzy matching. |
+| `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. `Spot` and `Region` validate their fields on construction; `Spot.from_dict()` is the strict reader for data rows. |
+| `app/gazetteer.py` | `load_spots()` reads `data/spots.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes it into name/alias dicts plus a flat tuple for fuzzy matching. |
 | `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. |
 | `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
 | `app/audit.py` | Writes one row per resolution attempt to SQLite. Misses are the point. |
@@ -43,8 +43,8 @@ Tests run on the host, not in the container:
 | Test file | Covers |
 |---|---|
 | `tests/test_resolver.py` | Resolver behaviour on a small fixed corpus: layers, scoring, bias, JSON round-trips, resolution/forecast separation. |
-| `tests/test_gazetteer.py` | `normalize()` and the name/alias indexes on a small fixed corpus. |
-| `tests/test_gazetteer_data.py` | Checks over the real data: each row (see [Spot data](#spot-data)) and through the resolver. `-k "not resolver"` runs only the fast row checks. |
+| `tests/test_gazetteer.py` | `normalize()` and the name/alias indexes on a small fixed corpus; loading and validating spot rows. |
+| `tests/test_gazetteer_data.py` | Checks over the real data: every row loads, the data policy (see [Spot data](#spot-data)), and through the resolver, every name and alias is reachable and bias never removes a candidate. `-k "not resolver"` runs only the fast row checks. |
 | `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture. |
 
 `conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
@@ -84,10 +84,17 @@ hand.
 The ULIDs are forever. Never re-mint or reformat them — every traffic-log row
 and future cross-reference keys off them.
 
-`tests/test_gazetteer_data.py` rejects bad rows: missing, non-numeric,
-out-of-range or `(0, 0)` coordinates; duplicate or malformed ids (must be
-`spot_` + ULID); duplicate or empty slugs; empty names; aliases not stored in
-normalized form; and aliases that repeat the spot's own name.
+Rows are checked when they load (`Spot.from_dict` in `app/models.py`): unknown
+or missing fields, an empty `id` or `name`, non-numeric or out-of-range
+coordinates, lists given as strings, an unknown `tier`, and a malformed
+`region` stop the server from starting and fail
+`test_every_row_is_a_valid_spot`, with one error listing every bad row by file
+and row number.
+
+On top of that, `tests/test_gazetteer_data.py` checks the data policy:
+duplicate or malformed ids (must be `spot_` + ULID), duplicate or empty slugs,
+`(0, 0)` placeholder coordinates, aliases not stored in normalized form, and
+aliases that repeat the spot's own name.
 
 ## Traffic log
 
