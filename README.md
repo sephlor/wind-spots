@@ -47,6 +47,7 @@ Tests run on the host, not in the container:
 | `tests/test_gazetteer.py` | `normalize()` and the name/alias indexes on a small fixed corpus; loading and validating spot rows. |
 | `tests/test_gazetteer_data.py` | Checks over the real data: every row loads, the data policy (see [Spot data](#spot-data)), and through the resolver, every name and alias is reachable and bias never removes a candidate. `-k "not resolver"` runs only the fast row checks. |
 | `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture. |
+| `tests/test_traffic_log.py` | The traffic log tables and summary view, and what a tool call writes. |
 
 `conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
 test run never writes to the traffic log.
@@ -107,17 +108,25 @@ aliases that repeat the spot's own name.
 
 ## Traffic log
 
-Every resolution attempt writes a row to SQLite: query, coarse `near`, matched
-spot, match type, score, and whether it resolved. A query that resolves to
-nothing is a folk name the gazetteer hasn't learned, and it is invisible unless
-something writes it down.
+Every `get_wind_forecast` call writes to SQLite, misses included. A query that
+resolves to nothing is a folk name the gazetteer hasn't learned, and it is
+invisible unless something writes it down.
+
+| Table / view | One row per | Holds |
+|---|---|---|
+| `get_wind_forecast_calls` | call | time, duration, client name, session id, any exception, and the raw `request_json` / `response_json` |
+| `get_wind_forecast_spots` | requested spot | query, how it was sent (`input_form`), caller `query_lat`/`query_lon`, `resolution_outcome` (`resolved`, `caller_coords`, `unresolved`, `over_limit`), matched spot, match type, score, tier, distance, `forecast_status` (`ok`, `failed`, `skipped`) and the `error` returned for that spot |
+| `get_wind_forecast_calls_summary` (view) | call | `hours` and `near` pulled from the request, spot/located/forecast counts, and `status` (`ok`, `partial`, `failed`, `exception`) |
+
+Logging is through a decorator on the tool (`TrafficLog.logs_calls` in
+`app/audit.py`). A call and its spots are written in one transaction when the
+call finishes. Spot rows are read off the request and response, so a call that
+raises gets its call row (with the exception) but no spot rows. Calls the SDK
+rejects before the tool runs, such as malformed arguments, are not logged.
 
 ```bash
-docker compose exec mcp python -c "import sqlite3; print(*sqlite3.connect('/var/lib/wind/traffic.db').execute('select query,near,match_type,score,ok,error from calls'), sep='\n')"
+docker compose exec mcp python -c "import sqlite3; print(*sqlite3.connect('file:/var/lib/wind/traffic.db?mode=ro', uri=True).execute('select query,resolution_outcome,match_type,score,forecast_status,error from get_wind_forecast_spots'), sep='\n')"
 ```
-
-Coordinates are rounded to one decimal (~11 km) before they are stored — only a
-region is ever used, so only a region is written down.
 
 Unlike everything else, **this file cannot be regenerated.** It lives on the
 `winddata` volume, never in the image, and there is currently no backup. One

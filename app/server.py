@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import httpx
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.transport_security import TransportSecuritySettings
 
 from app.audit import TrafficLog
@@ -108,18 +109,10 @@ async def _locate(
 
     Resolution is local with no network call.
     """
-    near = (bias.lat, bias.lon) if bias is not None else None
     candidates = await RESOLVER.resolve(query.name, bias=bias, limit=1)
 
     if candidates:
         best = candidates[0]
-        TRAFFIC_LOG.record(
-            query.name,
-            near=near,
-            spot_id=best.spot.id,
-            match_type=best.match_type.value,
-            score=best.score,
-        )
         return {
             "spot": best.spot.name,
             "id": best.spot.id,
@@ -127,14 +120,12 @@ async def _locate(
             "lat": best.spot.lat,
             "lon": best.spot.lon,
             "match_type": best.match_type.value,
+            "score": best.score,
             "tier": best.spot.tier.value,
             "distance_km": best.distance_km,
         }, None
 
     if query.lat is not None and query.lon is not None:
-        TRAFFIC_LOG.record(
-            query.name, near=near, ok=False, error="unresolved: caller coordinates used"
-        )
         return {
             "spot": query.name,
             "lat": query.lat,
@@ -146,7 +137,6 @@ async def _locate(
             ),
         }, None
 
-    TRAFFIC_LOG.record(query.name, near=near, ok=False, error="unresolved")
     return None, _error(
         query.name,
         f"Couldn't resolve {query.name!r} to a location, and no coordinates "
@@ -159,6 +149,9 @@ async def _locate(
 async def _fetch_one(client: httpx.AsyncClient, located: dict, hours: int) -> dict:
     """One spot's forecast, or that spot's error. Never raises.
 
+    A failed fetch keeps the location, so the caller still sees which spot it
+    resolved to.
+
     The broad `except` is deliberate. Isolation is the invariant the whole
     response shape rests on, and an exception escaping here would take the
     other spots with it.
@@ -166,16 +159,20 @@ async def _fetch_one(client: httpx.AsyncClient, located: dict, hours: int) -> di
     try:
         forecast = await fetch_forecast(client, located["lat"], located["lon"], hours)
     except ForecastUnavailable as exc:
-        return _error(located["spot"], str(exc))
+        return {**located, "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 -- see docstring
-        return _error(located["spot"], f"Unexpected failure fetching this spot: {exc}")
+        return {**located, "error": f"Unexpected failure fetching this spot: {exc}"}
 
     return {**located, "forecast": forecast.as_dict()}
 
 
 @mcp.tool()
+@TRAFFIC_LOG.logs_calls(max_spots=MAX_SPOTS_PER_REQUEST)
 async def get_wind_forecast(
-    spots: list[SpotQuery | str], hours: int = 6, near: NearHint | None = None
+    spots: list[SpotQuery | str],
+    hours: int = 6,
+    near: NearHint | None = None,
+    ctx: Context | None = None,
 ) -> dict:
     """Get the REAL, live wind forecast (speed, gusts, direction) for one or more
     wind-sports spots -- kiting, windsurfing, wingfoiling, sailing -- from the
