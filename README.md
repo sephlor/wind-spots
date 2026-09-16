@@ -13,8 +13,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/gazetteer.py` | `load_spots()` reads every `data/*.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes them into name/alias dicts plus a flat tuple for fuzzy matching. |
 | `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. |
 | `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
-| `app/audit.py` | Writes one row per resolution attempt to SQLite. Misses are the point. |
-| `app/server.py` | MCP glue. One tool, per-spot error isolation, nothing else. |
+| `app/audit.py` | The traffic log includes every tool call and each spot. Misses are the point. |
+| `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, nothing else. |
 | `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
 
 Two rules keep it composable: **resolution knows nothing about weather, and
@@ -63,13 +63,18 @@ out. Every spot answers independently; one failure returns an error in that
 spot's slot and never affects the others. Max 25 per call, overflow returned as
 per-spot errors rather than dropped.
 
-Three response shapes, distinguishable by key presence alone:
+The response is `{"forecasts": [...], "attribution": ...}`, one entry per
+requested spot, in order. It is typed (`ForecastResponse`), so the tool
+publishes an output schema and returns structured content alongside the text.
+Unset fields are left out rather than sent as `null`, so an entry's shape
+says what happened:
 
-| | `forecast` | `id`/`match_type` | `error` |
-|---|---|---|---|
-| resolved spot | yes | yes | no |
-| caller coordinates | yes | no — plus a `note` | no |
-| failure | no | no | yes |
+| | `id`/`match_type`/`score` | `lat`/`lon` | `forecast` | `error` |
+|---|---|---|---|---|
+| resolved, fetched | yes | yes | yes | no |
+| caller coordinates, fetched | no — plus a `note` | yes | yes | no |
+| located, forecast failed | as above | yes | no | yes |
+| not located (unresolved, or over the limit) | no | no | no | yes |
 
 **Resolution always runs, even when the caller supplies coordinates.** A known
 name wins with its own launch coordinates; the caller's are a fallback for
@@ -114,7 +119,8 @@ invisible unless something writes it down.
 
 | Table / view | One row per | Holds |
 |---|---|---|
-| `get_wind_forecast_calls` | call | time, duration, client name, session id, any exception, and the raw `request_json` / `response_json` |
+| `get_wind_forecast_calls` | call | time, duration, client name, session id, any exception, `schema_version`, and the raw `request_json` / `response_json` |
+| `get_wind_forecast_schemas` | tool schema version | the tool's published input/output schema (titles and descriptions stripped), its hash, and when it was first seen |
 | `get_wind_forecast_spots` | requested spot | query, how it was sent (`input_form`), caller `query_lat`/`query_lon`, `resolution_outcome` (`resolved`, `caller_coords`, `unresolved`, `over_limit`), matched spot, match type, score, tier, distance, `forecast_status` (`ok`, `failed`, `skipped`) and the `error` returned for that spot |
 | `get_wind_forecast_calls_summary` (view) | call | `hours` and `near` pulled from the request, spot/located/forecast counts, and `status` (`ok`, `partial`, `failed`, `exception`) |
 
@@ -123,6 +129,14 @@ Logging is through a decorator on the tool (`TrafficLog.logs_calls` in
 call finishes. Spot rows are read off the request and response, so a call that
 raises gets its call row (with the exception) but no spot rows. Calls the SDK
 rejects before the tool runs, such as malformed arguments, are not logged.
+
+The response is typed (`ForecastResponse` in `app/server.py`), so the tool
+publishes an output schema. The first call logged with a new input or output
+schema adds a row to `get_wind_forecast_schemas`, and `schema_version` points
+at it, so rows from before and after a shape change can be told apart without
+bumping anything. Edits to titles and descriptions don't count; renaming a
+response class does. For a change in meaning the schema can't show, bump
+`SCHEMA_REVISION` in `app/audit.py`.
 
 ```bash
 docker compose exec mcp python -c "import sqlite3; print(*sqlite3.connect('file:/var/lib/wind/traffic.db?mode=ro', uri=True).execute('select query,resolution_outcome,match_type,score,forecast_status,error from get_wind_forecast_spots'), sep='\n')"

@@ -6,9 +6,15 @@ and it is invisible unless something writes it down.
 The call row keeps the raw request and response. Anything derivable from them
 (hours, near, counts, status) comes from the summary view, not a column. Spot
 rows are read off the request and response.
+
+Each call row points at the tool's published schema in
+get_wind_forecast_schemas. A schema gets a new id the first time a call is
+logged with it, so changing the request or response shape versions the log
+without anyone bumping a number.
 """
 
 import functools
+import hashlib
 import inspect
 import json
 import logging
@@ -17,20 +23,35 @@ import pathlib
 import sqlite3
 import threading
 import time
-from dataclasses import asdict, astuple, dataclass, fields, is_dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import astuple, dataclass, fields
 from datetime import datetime, timezone
+
+from pydantic_core import to_jsonable_python
 
 DEFAULT_PATH = "/var/lib/wind/traffic.db"
 
-# Bump when the shape of request_json or response_json changes.
-SCHEMA_VERSION = 1
+# Bump only for a change in meaning the schema can't show (e.g. `score` moving to
+# a different scale). Shape changes are picked up without it.
+SCHEMA_REVISION = 1
+
+# JSON Schema keywords that are prose, not shape. Editing a docstring shouldn't
+# start a new version.
+PROSE_KEYWORDS = ("title", "description")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS get_wind_forecast_schemas (
+    id          INTEGER PRIMARY KEY,
+    hash        TEXT    NOT NULL UNIQUE,
+    schema_json TEXT    NOT NULL,
+    first_seen  TEXT    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS get_wind_forecast_calls (
     id             INTEGER PRIMARY KEY,
     ts             TEXT    NOT NULL,
     duration_ms    INTEGER,
-    schema_version INTEGER NOT NULL,
+    schema_version INTEGER REFERENCES get_wind_forecast_schemas(id),
     exception      TEXT,
     client_name    TEXT,
     session_id     TEXT,
@@ -67,17 +88,24 @@ SELECT c.id, c.ts, c.duration_ms, c.client_name, c.session_id, c.exception,
        json_extract(c.request_json, '$.near.lat')       AS near_lat,
        json_extract(c.request_json, '$.near.lon')       AS near_lon,
        json_extract(c.request_json, '$.near.radius_km') AS near_radius_km,
-       COUNT(s.id)                                               AS spot_count,
-       SUM(s.resolution_outcome IN ('resolved', 'caller_coords')) AS located_count,
-       SUM(s.forecast_status = 'ok')                             AS forecast_count,
-       CASE WHEN c.exception IS NOT NULL                     THEN 'exception'
-            WHEN SUM(s.forecast_status = 'ok') = COUNT(s.id) THEN 'ok'
-            WHEN SUM(s.forecast_status = 'ok') = 0           THEN 'failed'
-            ELSE 'partial' END                                   AS status
+       COUNT(s.id)                                                            AS spot_count,
+       COALESCE(SUM(s.resolution_outcome IN ('resolved', 'caller_coords')), 0) AS located_count,
+       COALESCE(SUM(s.forecast_status = 'ok'), 0)                             AS forecast_count,
+       CASE WHEN c.exception IS NOT NULL                                  THEN 'exception'
+            WHEN COALESCE(SUM(s.forecast_status = 'ok'), 0) = COUNT(s.id) THEN 'ok'
+            WHEN COALESCE(SUM(s.forecast_status = 'ok'), 0) = 0           THEN 'failed'
+            ELSE 'partial' END                                                AS status
 FROM get_wind_forecast_calls c
 LEFT JOIN get_wind_forecast_spots s ON s.call_id = c.id
 GROUP BY c.id;
 """
+
+INSERT_SCHEMA = (
+    "INSERT OR IGNORE INTO get_wind_forecast_schemas (hash, schema_json, first_seen)"
+    " VALUES (?, ?, ?)"
+)
+
+SELECT_SCHEMA = "SELECT id FROM get_wind_forecast_schemas WHERE hash = ?"
 
 INSERT_CALL = (
     "INSERT INTO get_wind_forecast_calls (ts, duration_ms, schema_version,"
@@ -90,7 +118,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class SpotRecord:
-    """One requested spot, filled in as the call runs."""
+    """One requested spot, as a row in get_wind_forecast_spots."""
 
     position: int
     query: str
@@ -120,8 +148,7 @@ def spot_records(request: dict, response: dict | None, max_spots: int) -> list[S
 
     Relies on the response shape: a resolved spot carries `id`, a spot located
     from caller coordinates carries `lat` but no `id`, a fetched spot carries
-    `forecast`, and any failure carries `error`. Bump SCHEMA_VERSION if that
-    changes.
+    `forecast`, and any failure carries `error`. Unset fields are absent.
     """
     if response is None:
         return []
@@ -160,13 +187,28 @@ def spot_records(request: dict, response: dict | None, max_spots: int) -> list[S
     return records
 
 
-def _jsonable(value: object) -> object:
-    """A tool argument as a plain JSON-able value."""
-    if isinstance(value, list):
-        return [_jsonable(item) for item in value]
-    if is_dataclass(value) and not isinstance(value, type):
-        return asdict(value)
-    return value
+def _without_prose(node: object, *, in_properties: bool = False) -> object:
+    """A JSON schema minus titles and descriptions. Keys directly under
+    `properties` are field names, so a field called `title` is kept."""
+    if isinstance(node, dict):
+        return {
+            key: _without_prose(value, in_properties=key == "properties" and not in_properties)
+            for key, value in node.items()
+            if in_properties or key not in PROSE_KEYWORDS
+        }
+    if isinstance(node, list):
+        return [_without_prose(item) for item in node]
+    return node
+
+
+def schema_fingerprint(schema: dict) -> tuple[str, str]:
+    """`(hash, canonical_json)` for a published tool schema."""
+    canonical = json.dumps(
+        {"revision": SCHEMA_REVISION, "schema": _without_prose(schema)},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest(), canonical
 
 
 def _caller(ctx: object) -> tuple[str | None, str | None]:
@@ -208,17 +250,29 @@ class TrafficLog:
             return cls(None)
         return cls(pathlib.Path(value or DEFAULT_PATH))
 
-    def logs_calls(self, *, max_spots: int):
+    def logs_calls(self, *, max_spots: int, schema: Callable[[], Awaitable[dict]]):
         """Decorator for get_wind_forecast: log every call that reaches it,
         including ones that raise.
 
         Keeps the tool's signature (functools.wraps), so the MCP schema and the
         SDK's `ctx` injection are unchanged. The `ctx` argument is read for
-        caller info and left out of `request_json`.
+        caller info and left out of `request_json`. `schema` returns the tool's
+        published schemas; it is read once per process.
         """
 
         def decorate(fn):
             signature = inspect.signature(fn)
+            fingerprint: tuple[str, str] | None = None
+
+            async def current_fingerprint() -> tuple[str, str] | None:
+                """Read once per process; retried if reading failed."""
+                nonlocal fingerprint
+                if fingerprint is None:
+                    try:
+                        fingerprint = schema_fingerprint(await schema())
+                    except Exception:  # noqa: BLE001 -- logging cannot fail a request
+                        logger.warning("Could not read the tool schema.")
+                return fingerprint
 
             @functools.wraps(fn)
             async def wrapper(*args, **kwargs):
@@ -228,27 +282,32 @@ class TrafficLog:
                 arguments.apply_defaults()
                 request = dict(arguments.arguments)
                 client_name, session_id = _caller(request.pop("ctx", None))
-                request = {name: _jsonable(value) for name, value in request.items()}
+                request = to_jsonable_python(request)
+                call_schema = await current_fingerprint()
 
                 response = None
                 exception = None
                 try:
                     response = await fn(*args, **kwargs)
                     return response
-                except Exception as exc:
+                except BaseException as exc:
                     exception = repr(exc)
                     raise
                 finally:
+                    duration_ms = round((time.monotonic() - started) * 1000)
                     try:
-                        spots = spot_records(request, response, max_spots)
+                        # The response as sent: unset fields omitted.
+                        response_data = to_jsonable_python(response)
+                        spots = spot_records(request, response_data, max_spots)
                     except Exception:  # noqa: BLE001 -- logging cannot fail a request
                         logger.warning("Could not read spot rows from response.")
-                        spots = []
+                        response_data, spots = None, []
                     self.record_call(
                         ts=ts,
-                        duration_ms=round((time.monotonic() - started) * 1000),
+                        duration_ms=duration_ms,
+                        schema=call_schema,
                         request=request,
-                        response=response,
+                        response=response_data,
                         spots=spots,
                         exception=exception,
                         client_name=client_name,
@@ -264,6 +323,7 @@ class TrafficLog:
         *,
         ts: str,
         duration_ms: int | None,
+        schema: tuple[str, str] | None,
         request: dict,
         response: dict | None,
         spots: list[SpotRecord],
@@ -282,12 +342,17 @@ class TrafficLog:
                 try:
                     conn.executescript(SCHEMA)
                     with conn:
+                        schema_id = None
+                        if schema is not None:
+                            schema_hash, schema_json = schema
+                            conn.execute(INSERT_SCHEMA, (schema_hash, schema_json, ts))
+                            [schema_id] = conn.execute(SELECT_SCHEMA, (schema_hash,)).fetchone()
                         cursor = conn.execute(
                             INSERT_CALL,
                             (
                                 ts,
                                 duration_ms,
-                                SCHEMA_VERSION,
+                                schema_id,
                                 exception,
                                 client_name,
                                 session_id,

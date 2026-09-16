@@ -11,7 +11,7 @@ from mcp.client import Client
 from mcp.types import Implementation
 
 import app.server as server
-from app.audit import SCHEMA_VERSION, SpotRecord, TrafficLog
+from app.audit import SpotRecord, TrafficLog, schema_fingerprint
 from app.forecast import CurrentConditions, Forecast, ForecastUnavailable
 
 KNOWN_SPOT = "Crissy Field"
@@ -23,6 +23,7 @@ FORECAST = Forecast(
         wind_speed_kt=18.0,
         wind_gusts_kt=24.0,
         wind_direction_deg=270.0,
+        wind_direction_compass="W",
         temperature_f=62.0,
     ),
     hourly=(),
@@ -38,10 +39,14 @@ def rows(path, sql, *params):
         conn.close()
 
 
-def write(log, spots, *, exception=None, response=None):
+SCHEMA = {"input": {"type": "object"}, "output": {"type": "object"}}
+
+
+def write(log, spots, *, exception=None, response=None, schema=SCHEMA):
     log.record_call(
         ts="2026-09-16T00:00:00.000+00:00",
         duration_ms=5,
+        schema=schema_fingerprint(schema),
         request={"spots": ["x"], "hours": 3, "near": {"lat": 37.8, "lon": -122.4, "radius_km": None}},
         response=response,
         spots=spots,
@@ -65,7 +70,8 @@ def test_call_and_spots_are_written_together(tmp_path):
     )
 
     [call] = rows(db, "SELECT * FROM get_wind_forecast_calls")
-    assert call["schema_version"] == SCHEMA_VERSION
+    [version] = rows(db, "SELECT * FROM get_wind_forecast_schemas")
+    assert call["schema_version"] == version["id"]
     assert json.loads(call["request_json"])["hours"] == 3
     assert json.loads(call["response_json"]) == {"forecasts": []}
 
@@ -84,6 +90,7 @@ def test_call_and_spots_are_written_together(tmp_path):
         (["ok", "failed"], None, "partial"),
         (["skipped", "failed"], None, "failed"),
         (["ok"], "RuntimeError('boom')", "exception"),
+        ([], None, "ok"),
     ],
 )
 def test_summary_view_status(tmp_path, statuses, exception, expected):
@@ -97,8 +104,43 @@ def test_summary_view_status(tmp_path, statuses, exception, expected):
     [summary] = rows(db, "SELECT * FROM get_wind_forecast_calls_summary")
     assert summary["status"] == expected
     assert summary["spot_count"] == len(statuses)
+    assert summary["located_count"] == 0
     assert summary["forecast_count"] == statuses.count("ok")
     assert (summary["hours"], summary["near_lat"], summary["near_lon"]) == (3, 37.8, -122.4)
+
+
+def test_schema_versions_follow_shape_not_prose(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+    base = {
+        "output": {
+            "title": "ForecastResponse",
+            "description": "old words",
+            "properties": {"title": {"type": "string", "description": "a field named title"}},
+        }
+    }
+    reworded = {
+        "output": {
+            "title": "ForecastResponse",
+            "description": "new words",
+            "properties": {"title": {"type": "string", "description": "reworded"}},
+        }
+    }
+    reshaped = {
+        "output": {
+            "title": "ForecastResponse",
+            "properties": {"title": {"type": "string"}, "score": {"type": "number"}},
+        }
+    }
+    renamed_field = {"output": {"properties": {"name": {"type": "string"}}}}
+
+    for schema in (base, reworded, reshaped, base, renamed_field):
+        write(log, [SpotRecord(0, "a", "string")], schema=schema)
+
+    versions = [r["schema_version"] for r in rows(db, "SELECT schema_version FROM get_wind_forecast_calls ORDER BY id")]
+    assert versions == [1, 1, 2, 1, 3]
+    stored = json.loads(rows(db, "SELECT schema_json FROM get_wind_forecast_schemas WHERE id = 1")[0]["schema_json"])
+    assert stored["schema"] == {"output": {"properties": {"title": {"type": "string"}}}}
 
 
 def test_off_and_unwritable_never_raise(tmp_path):
@@ -107,6 +149,26 @@ def test_off_and_unwritable_never_raise(tmp_path):
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("")
     write(TrafficLog(blocker / "traffic.db"), [SpotRecord(0, "a", "string")])
+
+
+def test_decorator_logs_a_cancelled_call(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+
+    async def schema():
+        return SCHEMA
+
+    @log.logs_calls(max_spots=25, schema=schema)
+    async def tool(spots: list, ctx=None):
+        raise asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(tool(["a"]))
+
+    [call] = rows(db, "SELECT * FROM get_wind_forecast_calls")
+    assert call["exception"] == "CancelledError()"
+    assert call["schema_version"] is not None
+    assert json.loads(call["request_json"]) == {"spots": ["a"]}
 
 
 # --- Through the MCP server ------------------------------------------------
@@ -143,6 +205,11 @@ def test_ctx_is_not_part_of_the_tool_schema():
     assert sorted(tool.input_schema["properties"]) == ["hours", "near", "spots"]
 
 
+def test_output_schema_is_published():
+    [tool] = asyncio.run(server.mcp.list_tools())
+    assert sorted(tool.output_schema["properties"]) == ["attribution", "forecasts"]
+
+
 def spot_rows(db):
     return rows(db, "SELECT * FROM get_wind_forecast_spots ORDER BY position")
 
@@ -172,6 +239,11 @@ def test_tool_logs_each_resolution_outcome(db, forecast_ok):
     forecasts = json.loads(call["response_json"])["forecasts"]
     assert len(forecasts) == 3
     assert forecasts[0]["score"] is not None
+    assert forecasts[0]["forecast"]["current"]["wind_direction_compass"] == "W"
+    # Unset fields are left out, not sent as null.
+    assert forecasts[2] == {"spot": UNKNOWN_SPOT, "error": forecasts[2]["error"]}
+    assert "null" not in result.content[0].text
+    assert result.structured_content["forecasts"] == forecasts
 
     known, coords, unknown = spot_rows(db)
 
@@ -197,6 +269,16 @@ def test_tool_logs_each_resolution_outcome(db, forecast_ok):
     [summary] = rows(db, "SELECT * FROM get_wind_forecast_calls_summary")
     assert (summary["status"], summary["hours"]) == ("partial", 2)
     assert (summary["spot_count"], summary["located_count"], summary["forecast_count"]) == (3, 2, 2)
+
+
+def test_calls_share_a_schema_version(db, forecast_ok):
+    call_tool({"spots": [KNOWN_SPOT]})
+    call_tool({"spots": [UNKNOWN_SPOT]})
+
+    [version] = rows(db, "SELECT * FROM get_wind_forecast_schemas")
+    calls = rows(db, "SELECT schema_version FROM get_wind_forecast_calls")
+    assert [c["schema_version"] for c in calls] == [version["id"], version["id"]]
+    assert '"output"' in version["schema_json"]
 
 
 def test_forecast_failure_keeps_resolution(db, monkeypatch):

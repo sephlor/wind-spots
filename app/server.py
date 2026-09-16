@@ -6,18 +6,21 @@ for. No matching logic, no weather logic.
 """
 
 import asyncio
+import dataclasses
 import os
 from dataclasses import dataclass
+from typing import Annotated
 
 import httpx
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field
 
 from app.audit import TrafficLog
-from app.forecast import ATTRIBUTION, ForecastUnavailable, fetch_forecast
+from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast
 from app.gazetteer import Gazetteer, load_spots
-from app.models import GeoBias, Tier
+from app.models import GeoBias, Tier, response_dataclass
 from app.resolver import Resolver
 
 # "WIND" on a phone keypad.
@@ -48,6 +51,7 @@ TRANSPORT_SECURITY = TransportSecuritySettings(
 )
 
 
+# Request types
 @dataclass
 class SpotQuery:
     """One spot to check.
@@ -79,12 +83,40 @@ class NearHint:
         return GeoBias(lat=self.lat, lon=self.lon, radius_km=self.radius_km)
 
 
+# Response types
+OMIT_IF_NONE = Field(exclude_if=lambda value: value is None)
+
+
+@response_dataclass
+class SpotResult:
+    """One requested spot: where it resolved, its forecast, or its error."""
+
+    spot: str
+    id: Annotated[str | None, OMIT_IF_NONE] = None
+    slug: Annotated[str | None, OMIT_IF_NONE] = None
+    lat: Annotated[float | None, OMIT_IF_NONE] = None
+    lon: Annotated[float | None, OMIT_IF_NONE] = None
+    match_type: Annotated[str | None, OMIT_IF_NONE] = None
+    score: Annotated[float | None, OMIT_IF_NONE] = None
+    tier: Annotated[str | None, OMIT_IF_NONE] = None
+    distance_km: Annotated[float | None, OMIT_IF_NONE] = None
+    note: Annotated[str | None, OMIT_IF_NONE] = None
+    forecast: Annotated[Forecast | None, OMIT_IF_NONE] = None
+    error: Annotated[str | None, OMIT_IF_NONE] = None
+
+
+@response_dataclass
+class ForecastResponse:
+    forecasts: list[SpotResult]
+    attribution: str
+
+
 mcp = MCPServer(name="wind-forecast-server")
 
 
-def _error(name: str, message: str) -> dict:
+def _error(name: str, message: str) -> SpotResult:
     """One spot's failure, in that spot's slot."""
-    return {"spot": name, "error": message}
+    return SpotResult(spot=name, error=message)
 
 
 def _as_query(spot: "SpotQuery | str | dict") -> SpotQuery:
@@ -104,7 +136,7 @@ def _as_query(spot: "SpotQuery | str | dict") -> SpotQuery:
 
 async def _locate(
     query: SpotQuery, bias: GeoBias | None
-) -> tuple[dict | None, dict | None]:
+) -> tuple[SpotResult | None, SpotResult | None]:
     """Coordinates for one spot: `(location, None)` or `(None, error)`.
 
     Resolution is local with no network call.
@@ -113,29 +145,29 @@ async def _locate(
 
     if candidates:
         best = candidates[0]
-        return {
-            "spot": best.spot.name,
-            "id": best.spot.id,
-            "slug": best.spot.slug,
-            "lat": best.spot.lat,
-            "lon": best.spot.lon,
-            "match_type": best.match_type.value,
-            "score": best.score,
-            "tier": best.spot.tier.value,
-            "distance_km": best.distance_km,
-        }, None
+        return SpotResult(
+            spot=best.spot.name,
+            id=best.spot.id,
+            slug=best.spot.slug,
+            lat=best.spot.lat,
+            lon=best.spot.lon,
+            match_type=best.match_type.value,
+            score=best.score,
+            tier=best.spot.tier.value,
+            distance_km=best.distance_km,
+        ), None
 
     if query.lat is not None and query.lon is not None:
-        return {
-            "spot": query.name,
-            "lat": query.lat,
-            "lon": query.lon,
-            "tier": Tier.UNKNOWN.value,
-            "note": (
+        return SpotResult(
+            spot=query.name,
+            lat=query.lat,
+            lon=query.lon,
+            tier=Tier.UNKNOWN.value,
+            note=(
                 "Uncurated: these coordinates came from the caller, not from a "
                 "verified launch. Pass that on to the user."
             ),
-        }, None
+        ), None
 
     return None, _error(
         query.name,
@@ -146,7 +178,9 @@ async def _locate(
     )
 
 
-async def _fetch_one(client: httpx.AsyncClient, located: dict, hours: int) -> dict:
+async def _fetch_one(
+    client: httpx.AsyncClient, located: SpotResult, hours: int
+) -> SpotResult:
     """One spot's forecast, or that spot's error. Never raises.
 
     A failed fetch keeps the location, so the caller still sees which spot it
@@ -157,23 +191,30 @@ async def _fetch_one(client: httpx.AsyncClient, located: dict, hours: int) -> di
     other spots with it.
     """
     try:
-        forecast = await fetch_forecast(client, located["lat"], located["lon"], hours)
+        forecast = await fetch_forecast(client, located.lat, located.lon, hours)
     except ForecastUnavailable as exc:
-        return {**located, "error": str(exc)}
+        return dataclasses.replace(located, error=str(exc))
     except Exception as exc:  # noqa: BLE001 -- see docstring
-        return {**located, "error": f"Unexpected failure fetching this spot: {exc}"}
+        message = f"Unexpected failure fetching this spot: {exc}"
+        return dataclasses.replace(located, error=message)
 
-    return {**located, "forecast": forecast.as_dict()}
+    return dataclasses.replace(located, forecast=forecast)
+
+
+async def _published_schema() -> dict:
+    """The tool's input and output schemas, exactly as clients see them."""
+    [tool] = [t for t in await mcp.list_tools() if t.name == "get_wind_forecast"]
+    return {"input": tool.input_schema, "output": tool.output_schema}
 
 
 @mcp.tool()
-@TRAFFIC_LOG.logs_calls(max_spots=MAX_SPOTS_PER_REQUEST)
+@TRAFFIC_LOG.logs_calls(max_spots=MAX_SPOTS_PER_REQUEST, schema=_published_schema)
 async def get_wind_forecast(
     spots: list[SpotQuery | str],
     hours: int = 6,
     near: NearHint | None = None,
     ctx: Context | None = None,
-) -> dict:
+) -> ForecastResponse:
     """Get the REAL, live wind forecast (speed, gusts, direction) for one or more
     wind-sports spots -- kiting, windsurfing, wingfoiling, sailing -- from the
     Open-Meteo weather API.
@@ -240,9 +281,9 @@ async def get_wind_forecast(
     queries = [_as_query(spot) for spot in spots]
 
     # One entry for each requested spot
-    slots: list[dict | None] = [None] * len(queries)
+    slots: list[SpotResult | None] = [None] * len(queries)
     # One entry for each located spot
-    pending: list[tuple[int, dict]] = []
+    pending: list[tuple[int, SpotResult]] = []
 
     # Resolve each spot to coordinates or error, add resolved spots to pending list
     for index, query in enumerate(queries):
@@ -269,7 +310,7 @@ async def get_wind_forecast(
         for (index, _), result in zip(pending, fetched):
             slots[index] = result
 
-    return {"forecasts": slots, "attribution": ATTRIBUTION}
+    return ForecastResponse(forecasts=slots, attribution=ATTRIBUTION)
 
 
 if __name__ == "__main__":
