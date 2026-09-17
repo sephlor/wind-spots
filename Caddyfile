@@ -1,9 +1,41 @@
 # Local
 http://wind.localhost {
+	handle_path /auth* {
+		reverse_proxy authgate:8000 {
+			header_up X-Forwarded-Prefix "/auth"
+		}
+	}
+	# Datasette's base_url is "/datasette/" (with the slash); a request for
+	# the bare path without it doesn't match that prefix and 404s inside
+	# Datasette itself ("Database not found") instead of reaching the
+	# index. Redirect before it ever gets there.
+	redir /datasette /datasette/
+	handle /datasette* {
+		# Gate: ask authgate whether this session is logged in before
+		# letting the request through to Datasette. Sends X-Forwarded-Uri
+		# with the original request path, which /_authcheck uses to send
+		# an unauthenticated visitor back here after they log in.
+		forward_auth authgate:8000 {
+			uri /_authcheck
+		}
+		reverse_proxy datasette:8001
+	}
 	reverse_proxy mcp:9463
 }
 
 # VPS
 wind.stevenjtaylor.com {
+	handle_path /auth* {
+		reverse_proxy authgate:8000 {
+			header_up X-Forwarded-Prefix "/auth"
+		}
+	}
+	redir /datasette /datasette/
+	handle /datasette* {
+		forward_auth authgate:8000 {
+			uri /_authcheck
+		}
+		reverse_proxy datasette:8001
+	}
 	reverse_proxy mcp:9463
 }
