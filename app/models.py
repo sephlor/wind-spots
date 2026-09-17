@@ -1,6 +1,17 @@
+import functools
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from typing import Any
+
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass as pydantic_dataclass
+
+# For types sent back to clients: Pydantic controls how they serialize and
+# checks their types. An unknown field name is a bug, so it raises instead of
+# being dropped.
+response_dataclass = functools.partial(
+    pydantic_dataclass, config=ConfigDict(extra="forbid")
+)
 
 
 def check_coordinates(lat: object, lon: object) -> None:

@@ -1,48 +1,240 @@
-"""Resolution log. One row per spot asked for, misses included.
+"""Traffic log. One row per get_wind_forecast call, one row per spot asked for.
 
 A query that resolves to nothing is a folk name the gazetteer hasn't learned,
 and it is invisible unless something writes it down.
+
+The call row keeps the raw request and response. Anything derivable from them
+(hours, near, counts, status) comes from the summary view, not a column. Spot
+rows are read off the request and response.
+
+Each call row points at the tool's published schema in
+get_wind_forecast_schemas. A schema gets a new id the first time a call is
+logged with it, so changing the request or response shape versions the log
+without anyone bumping a number.
 """
 
+import functools
+import hashlib
+import inspect
+import json
 import logging
 import os
 import pathlib
 import sqlite3
 import threading
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import astuple, dataclass, fields
 from datetime import datetime, timezone
+
+from pydantic_core import to_jsonable_python
 
 DEFAULT_PATH = "/var/lib/wind/traffic.db"
 
-# ~11 km. Only a region is ever used for ranking, so only a region is stored.
-COORD_PRECISION = 1
+# Bump only for a change in meaning the schema can't show (e.g. `score` moving to
+# a different scale). Shape changes are picked up without it.
+SCHEMA_REVISION = 1
+
+# JSON Schema keywords that are prose, not shape. Editing a docstring shouldn't
+# start a new version.
+PROSE_KEYWORDS = ("title", "description")
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS calls (
-    id         INTEGER PRIMARY KEY,
-    ts         TEXT    NOT NULL,
-    query      TEXT    NOT NULL,
-    near       TEXT,
-    spot_id    TEXT,
-    match_type TEXT,
-    score      REAL,
-    ok         INTEGER NOT NULL,
-    error      TEXT
+CREATE TABLE IF NOT EXISTS get_wind_forecast_schemas (
+    id          INTEGER PRIMARY KEY,
+    hash        TEXT    NOT NULL UNIQUE,
+    schema_json TEXT    NOT NULL,
+    first_seen  TEXT    NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS get_wind_forecast_calls (
+    id             INTEGER PRIMARY KEY,
+    ts             TEXT    NOT NULL,
+    duration_ms    INTEGER,
+    schema_version INTEGER REFERENCES get_wind_forecast_schemas(id),
+    exception      TEXT,
+    client_name    TEXT,
+    session_id     TEXT,
+    request_json   TEXT    NOT NULL,
+    response_json  TEXT
+);
+CREATE INDEX IF NOT EXISTS gwf_calls_ts ON get_wind_forecast_calls(ts);
+
+CREATE TABLE IF NOT EXISTS get_wind_forecast_spots (
+    id                 INTEGER PRIMARY KEY,
+    call_id            INTEGER NOT NULL REFERENCES get_wind_forecast_calls(id),
+    position           INTEGER NOT NULL,
+    query              TEXT    NOT NULL,
+    input_form         TEXT    NOT NULL,
+    query_lat          REAL,
+    query_lon          REAL,
+    resolution_outcome TEXT    NOT NULL,
+    spot_id            TEXT,
+    match_type         TEXT,
+    score              REAL,
+    tier               TEXT,
+    distance_km        REAL,
+    forecast_status    TEXT    NOT NULL,
+    error              TEXT,
+    UNIQUE (call_id, position)
+);
+CREATE INDEX IF NOT EXISTS gwf_spots_query   ON get_wind_forecast_spots(query);
+CREATE INDEX IF NOT EXISTS gwf_spots_outcome ON get_wind_forecast_spots(resolution_outcome);
+CREATE INDEX IF NOT EXISTS gwf_spots_spot_id ON get_wind_forecast_spots(spot_id);
+
+CREATE VIEW IF NOT EXISTS get_wind_forecast_calls_summary AS
+SELECT c.id, c.ts, c.duration_ms, c.client_name, c.session_id, c.exception,
+       json_extract(c.request_json, '$.hours')          AS hours,
+       json_extract(c.request_json, '$.near.lat')       AS near_lat,
+       json_extract(c.request_json, '$.near.lon')       AS near_lon,
+       json_extract(c.request_json, '$.near.radius_km') AS near_radius_km,
+       COUNT(s.id)                                                            AS spot_count,
+       COALESCE(SUM(s.resolution_outcome IN ('resolved', 'caller_coords')), 0) AS located_count,
+       COALESCE(SUM(s.forecast_status = 'ok'), 0)                             AS forecast_count,
+       CASE WHEN c.exception IS NOT NULL                                  THEN 'exception'
+            WHEN COALESCE(SUM(s.forecast_status = 'ok'), 0) = COUNT(s.id) THEN 'ok'
+            WHEN COALESCE(SUM(s.forecast_status = 'ok'), 0) = 0           THEN 'failed'
+            ELSE 'partial' END                                                AS status
+FROM get_wind_forecast_calls c
+LEFT JOIN get_wind_forecast_spots s ON s.call_id = c.id
+GROUP BY c.id;
 """
 
-INSERT = (
-    "INSERT INTO calls (ts, query, near, spot_id, match_type, score, ok, error)"
+INSERT_SCHEMA = (
+    "INSERT OR IGNORE INTO get_wind_forecast_schemas (hash, schema_json, first_seen)"
+    " VALUES (?, ?, ?)"
+)
+
+SELECT_SCHEMA = "SELECT id FROM get_wind_forecast_schemas WHERE hash = ?"
+
+INSERT_CALL = (
+    "INSERT INTO get_wind_forecast_calls (ts, duration_ms, schema_version,"
+    " exception, client_name, session_id, request_json, response_json)"
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 logger = logging.getLogger(__name__)
 
 
-def _coarse(near: tuple[float, float] | None) -> str | None:
-    if near is None:
+@dataclass
+class SpotRecord:
+    """One requested spot, as a row in get_wind_forecast_spots."""
+
+    position: int
+    query: str
+    input_form: str  # string | object
+    query_lat: float | None = None
+    query_lon: float | None = None
+    resolution_outcome: str = "unresolved"  # resolved | caller_coords | unresolved | over_limit
+    spot_id: str | None = None
+    match_type: str | None = None
+    score: float | None = None
+    tier: str | None = None
+    distance_km: float | None = None
+    forecast_status: str = "skipped"  # ok | failed | skipped
+    error: str | None = None
+
+
+SPOT_COLUMNS = [f.name for f in fields(SpotRecord)]
+
+INSERT_SPOT = (
+    f"INSERT INTO get_wind_forecast_spots (call_id, {', '.join(SPOT_COLUMNS)})"
+    f" VALUES (?, {', '.join('?' for _ in SPOT_COLUMNS)})"
+)
+
+
+def spot_records(request: dict, response: dict | None, max_spots: int) -> list[SpotRecord]:
+    """One SpotRecord per requested spot, read off the tool's request and response.
+
+    Relies on the response shape: a resolved spot carries `id`, a spot located
+    from caller coordinates carries `lat` but no `id`, a fetched spot carries
+    `forecast`, and any failure carries `error`. Unset fields are absent.
+    """
+    if response is None:
+        return []
+
+    records = []
+    for position, (spot, entry) in enumerate(zip(request["spots"], response["forecasts"])):
+        asked = spot if isinstance(spot, dict) else {"name": spot}
+        record = SpotRecord(
+            position=position,
+            query=asked.get("name", ""),
+            input_form="object" if isinstance(spot, dict) else "string",
+            query_lat=asked.get("lat"),
+            query_lon=asked.get("lon"),
+            error=entry.get("error"),
+        )
+
+        if position >= max_spots:
+            record.resolution_outcome = "over_limit"
+        elif "id" in entry:
+            record.resolution_outcome = "resolved"
+            record.spot_id = entry["id"]
+            record.match_type = entry.get("match_type")
+            record.score = entry.get("score")
+            record.tier = entry.get("tier")
+            record.distance_km = entry.get("distance_km")
+        elif "lat" in entry:
+            record.resolution_outcome = "caller_coords"
+            record.tier = entry.get("tier")
+
+        if "forecast" in entry:
+            record.forecast_status = "ok"
+        elif record.resolution_outcome in ("resolved", "caller_coords"):
+            record.forecast_status = "failed"
+
+        records.append(record)
+    return records
+
+
+def _without_prose(node: object, *, in_properties: bool = False) -> object:
+    """A JSON schema minus titles and descriptions. Keys directly under
+    `properties` are field names, so a field called `title` is kept."""
+    if isinstance(node, dict):
+        return {
+            key: _without_prose(value, in_properties=key == "properties" and not in_properties)
+            for key, value in node.items()
+            if in_properties or key not in PROSE_KEYWORDS
+        }
+    if isinstance(node, list):
+        return [_without_prose(item) for item in node]
+    return node
+
+
+def schema_fingerprint(schema: dict) -> tuple[str, str]:
+    """`(hash, canonical_json)` for a published tool schema."""
+    canonical = json.dumps(
+        {"revision": SCHEMA_REVISION, "schema": _without_prose(schema)},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest(), canonical
+
+
+def _caller(ctx: object) -> tuple[str | None, str | None]:
+    """`(client_name, session_id)` as far as the request says. Never raises."""
+    client_name = session_id = None
+    if ctx is None:
+        return client_name, session_id
+    try:
+        params = ctx.session.client_params
+        if params is not None and params.client_info is not None:
+            client_name = params.client_info.name
+    except Exception:  # noqa: BLE001 -- best effort, logging only
+        pass
+    try:
+        headers = ctx.headers
+        if headers is not None:
+            session_id = headers.get("mcp-session-id")
+    except Exception:  # noqa: BLE001 -- best effort, logging only
+        pass
+    return client_name, session_id
+
+
+def _dumps(value: object) -> str | None:
+    if value is None:
         return None
-    lat, lon = near
-    return f"{round(lat, COORD_PRECISION)},{round(lon, COORD_PRECISION)}"
+    return json.dumps(value, default=str)
 
 
 class TrafficLog:
@@ -58,38 +250,122 @@ class TrafficLog:
             return cls(None)
         return cls(pathlib.Path(value or DEFAULT_PATH))
 
-    def record(
+    def logs_calls(self, *, max_spots: int, schema: Callable[[], Awaitable[dict]]):
+        """Decorator for get_wind_forecast: log every call that reaches it,
+        including ones that raise.
+
+        Keeps the tool's signature (functools.wraps), so the MCP schema and the
+        SDK's `ctx` injection are unchanged. The `ctx` argument is read for
+        caller info and left out of `request_json`. `schema` returns the tool's
+        published schemas; it is read once per process.
+        """
+
+        def decorate(fn):
+            signature = inspect.signature(fn)
+            fingerprint: tuple[str, str] | None = None
+
+            async def current_fingerprint() -> tuple[str, str] | None:
+                """Read once per process; retried if reading failed."""
+                nonlocal fingerprint
+                if fingerprint is None:
+                    try:
+                        fingerprint = schema_fingerprint(await schema())
+                    except Exception:  # noqa: BLE001 -- logging cannot fail a request
+                        logger.warning("Could not read the tool schema.")
+                return fingerprint
+
+            @functools.wraps(fn)
+            async def wrapper(*args, **kwargs):
+                ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+                started = time.monotonic()
+                arguments = signature.bind(*args, **kwargs)
+                arguments.apply_defaults()
+                request = dict(arguments.arguments)
+                client_name, session_id = _caller(request.pop("ctx", None))
+                request = to_jsonable_python(request)
+                call_schema = await current_fingerprint()
+
+                response = None
+                exception = None
+                try:
+                    response = await fn(*args, **kwargs)
+                    return response
+                except BaseException as exc:
+                    exception = repr(exc)
+                    raise
+                finally:
+                    duration_ms = round((time.monotonic() - started) * 1000)
+                    try:
+                        # The response as sent: unset fields omitted.
+                        response_data = to_jsonable_python(response)
+                        spots = spot_records(request, response_data, max_spots)
+                    except Exception:  # noqa: BLE001 -- logging cannot fail a request
+                        logger.warning("Could not read spot rows from response.")
+                        response_data, spots = None, []
+                    self.record_call(
+                        ts=ts,
+                        duration_ms=duration_ms,
+                        schema=call_schema,
+                        request=request,
+                        response=response_data,
+                        spots=spots,
+                        exception=exception,
+                        client_name=client_name,
+                        session_id=session_id,
+                    )
+
+            return wrapper
+
+        return decorate
+
+    def record_call(
         self,
-        query: str,
         *,
-        near: tuple[float, float] | None = None,
-        spot_id: str | None = None,
-        match_type: str | None = None,
-        score: float | None = None,
-        ok: bool = True,
-        error: str | None = None,
+        ts: str,
+        duration_ms: int | None,
+        schema: tuple[str, str] | None,
+        request: dict,
+        response: dict | None,
+        spots: list[SpotRecord],
+        exception: str | None = None,
+        client_name: str | None = None,
+        session_id: str | None = None,
     ) -> None:
-        """Write one row. Never raises -- logging cannot fail a request."""
+        """Write one call and its spots in one transaction. Never raises --
+        logging cannot fail a request."""
         if self.path is None:
             return
         try:
             with self._lock:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                with sqlite3.connect(self.path) as conn:
-                    conn.execute(SCHEMA)
-                    conn.execute(
-                        INSERT,
-                        (
-                            datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                            query,
-                            _coarse(near),
-                            spot_id,
-                            match_type,
-                            score,
-                            int(ok),
-                            error,
-                        ),
-                    )
+                conn = sqlite3.connect(self.path)
+                try:
+                    conn.executescript(SCHEMA)
+                    with conn:
+                        schema_id = None
+                        if schema is not None:
+                            schema_hash, schema_json = schema
+                            conn.execute(INSERT_SCHEMA, (schema_hash, schema_json, ts))
+                            [schema_id] = conn.execute(SELECT_SCHEMA, (schema_hash,)).fetchone()
+                        cursor = conn.execute(
+                            INSERT_CALL,
+                            (
+                                ts,
+                                duration_ms,
+                                schema_id,
+                                exception,
+                                client_name,
+                                session_id,
+                                _dumps(request),
+                                _dumps(response),
+                            ),
+                        )
+                        conn.executemany(
+                            INSERT_SPOT,
+                            [(cursor.lastrowid, *astuple(spot)) for spot in spots],
+                        )
+                finally:
+                    conn.close()
         except Exception:
             if not self._warned:
                 self._warned = True

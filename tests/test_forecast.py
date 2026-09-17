@@ -117,10 +117,11 @@ def test_asking_past_the_end_of_the_payload_returns_what_exists():
     assert 0 < len(forecast.hourly) < 500
 
 
-def test_as_dict_adds_a_compass_point():
-    payload = _run(_ok).as_dict()
-    assert payload["current"]["wind_direction_compass"] == "WSW"
-    assert payload["hourly"][0]["wind_direction_compass"]
+def test_compass_point_follows_the_direction():
+    forecast = _run(_ok)
+    assert forecast.current.wind_direction_compass == "WSW"
+    for point in forecast.hourly:
+        assert point.wind_direction_compass == compass(point.wind_direction_deg)
 
 
 # --- the locked params -----------------------------------------------------

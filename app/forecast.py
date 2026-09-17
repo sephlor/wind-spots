@@ -2,9 +2,9 @@
 Get wind forecasts for lat/long from Open-Meteo.
 """
 
-from dataclasses import dataclass
-
 import httpx
+
+from app.models import response_dataclass
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
@@ -33,52 +33,29 @@ class ForecastUnavailable(Exception):
     """
 
 
-@dataclass(frozen=True)
+@response_dataclass(frozen=True)
 class CurrentConditions:
     time: str
     wind_speed_kt: float
     wind_gusts_kt: float
     wind_direction_deg: float
+    wind_direction_compass: str
     temperature_f: float
 
-    def as_dict(self) -> dict:
-        return {
-            "time": self.time,
-            "wind_speed_kt": self.wind_speed_kt,
-            "wind_gusts_kt": self.wind_gusts_kt,
-            "wind_direction_deg": self.wind_direction_deg,
-            "wind_direction_compass": compass(self.wind_direction_deg),
-            "temperature_f": self.temperature_f,
-        }
 
-
-@dataclass(frozen=True)
+@response_dataclass(frozen=True)
 class HourlyPoint:
     time: str  # "HH:MM", local to the spot
     wind_speed_kt: float
     wind_gusts_kt: float
     wind_direction_deg: float
-
-    def as_dict(self) -> dict:
-        return {
-            "time": self.time,
-            "wind_speed_kt": self.wind_speed_kt,
-            "wind_gusts_kt": self.wind_gusts_kt,
-            "wind_direction_deg": self.wind_direction_deg,
-            "wind_direction_compass": compass(self.wind_direction_deg),
-        }
+    wind_direction_compass: str
 
 
-@dataclass(frozen=True)
+@response_dataclass(frozen=True)
 class Forecast:
     current: CurrentConditions
     hourly: tuple[HourlyPoint, ...]
-
-    def as_dict(self) -> dict:
-        return {
-            "current": self.current.as_dict(),
-            "hourly": [point.as_dict() for point in self.hourly],
-        }
 
 
 async def _fetch_payload(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
@@ -145,6 +122,7 @@ async def fetch_forecast(
                 wind_speed_kt=current["wind_speed_10m"],
                 wind_gusts_kt=current["wind_gusts_10m"],
                 wind_direction_deg=current["wind_direction_10m"],
+                wind_direction_compass=compass(current["wind_direction_10m"]),
                 temperature_f=current["temperature_2m"],
             ),
             hourly=tuple(
@@ -153,6 +131,7 @@ async def fetch_forecast(
                     wind_speed_kt=hourly["wind_speed_10m"][i],
                     wind_gusts_kt=hourly["wind_gusts_10m"][i],
                     wind_direction_deg=hourly["wind_direction_10m"][i],
+                    wind_direction_compass=compass(hourly["wind_direction_10m"][i]),
                 )
                 # Runs out at the end of the payload rather than over it: a
                 # caller asking for more hours than exist gets what exists.
