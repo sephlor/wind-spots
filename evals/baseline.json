@@ -1,5 +1,5 @@
 {
-  "passed": 32,
+  "passed": 52,
   "total": 64,
   "matches": {
     "all": [
@@ -11,67 +11,67 @@
       14
     ],
     "none": [
-      2,
+      10,
       13
     ],
     "top": [
-      15,
+      27,
       33
     ]
   },
   "layers": {
     "alias": [
-      6,
+      8,
       11
     ],
     "exact": [
-      6,
+      9,
       9
     ],
     "fuzzy": [
-      3,
+      10,
       13
     ]
   },
   "retrieval_recall": [
-    43,
+    41,
     43
   ],
-  "extra_candidate_rows": 22,
+  "extra_candidate_rows": 10,
   "gold_rows": 37,
   "rows": {
     "Crissy Field": "pass",
-    "Sherman Island": "fail",
-    "coyote point": "fail",
-    "Lake Garda": "fail",
+    "Sherman Island": "pass",
+    "coyote point": "pass",
+    "Lake Garda": "pass",
     "3rd ave": "pass",
     "third": "pass",
     "A4": "pass",
     "TI": "fail",
     "dog beach": "pass",
-    "the racetrack": "fail",
-    "Crissy Feild": "fail",
+    "the racetrack": "pass",
+    "Crissy Feild": "pass",
     "Shermann": "pass",
     "  CRISSY   FIELD  ": "pass",
-    "ocean beach!!": "fail",
+    "ocean beach!!": "pass",
     "the marina @ 37.8,-122.3": "fail",
     "Mount Whitney": "pass",
-    "the plains of Africa": "fail",
-    "zzzz not a place": "fail",
-    "belmont shore": "fail",
+    "the plains of Africa": "pass",
+    "zzzz not a place": "pass",
+    "belmont shore": "pass",
     "Long Beach": "pass",
     "Long Beach @ 33.8,-118.1": "pass",
     "Long Beach @ 40.6,-73.7": "pass",
     "crissy": "pass",
     "racetrak": "fail",
     "alameda": "pass",
-    "radio beach": "fail",
+    "radio beach": "pass",
     "candlestick": "fail",
-    "waddel creek": "fail",
+    "waddel creek": "pass",
     "OB": "fail",
     "berkeley": "pass",
-    "Crissy Field, San Francisco": "fail",
-    "the moon": "fail",
+    "Crissy Field, San Francisco": "pass",
+    "the moon": "pass",
     "pizza near me": "pass",
     "Diani Beach": "pass",
     "Hadicurari Beach": "pass",
@@ -88,16 +88,16 @@
     "prea": "pass",
     "Long Beach @ 13.1,-59.5": "pass",
     "Long Beach @ 49.1,-125.7": "pass",
-    "Lake Merritt @ 37.8,-122.3": "fail",
-    "Crater Lake": "fail",
+    "Lake Merritt @ 37.8,-122.3": "pass",
+    "Crater Lake": "pass",
     "crissy @ -33.9,151.2": "pass",
     "racetrak @ 37.8,-122.3": "fail",
     "Ilha du Mel": "pass",
-    "Secret Cove @ 37.8,-122.4": "fail",
-    "Blorpington Flats @ 37.8,-122.4": "fail",
-    "zzzz unknown spot @ 37.8,-122.4": "fail",
-    "sherman isle": "fail",
-    "ocean beech": "fail",
+    "Secret Cove @ 37.8,-122.4": "pass",
+    "Blorpington Flats @ 37.8,-122.4": "pass",
+    "zzzz unknown spot @ 37.8,-122.4": "pass",
+    "sherman isle": "pass",
+    "ocean beech": "pass",
     "crisy feild": "fail",
     "rac": "fail",
     "gar": "fail",

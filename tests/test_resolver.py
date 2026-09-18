@@ -14,7 +14,7 @@ from app.resolver import (
     ALIAS_SCORE,
     EXACT_SCORE,
     FUZZY_SCORE_CEILING,
-    FUZZY_SCORE_FLOOR,
+    FUZZY_SCORE_CUTOFF,
     Resolver,
     haversine_km,
 )
@@ -127,10 +127,27 @@ def test_an_alias_returns_only_its_own_spot():
     assert hits[0].score == ALIAS_SCORE
 
 
-def test_typo_falls_to_fuzzy_and_stays_in_band():
+def test_typo_falls_to_fuzzy_and_stays_below_a_known_name():
     hits = _resolve("crissy feild")
     assert hits[0].spot.name == "Crissy Field"
-    assert FUZZY_SCORE_FLOOR <= hits[0].score <= FUZZY_SCORE_CEILING
+    assert hits[0].match_type is MatchType.FUZZY
+    assert hits[0].score <= FUZZY_SCORE_CEILING < ALIAS_SCORE
+
+
+def test_fuzzy_score_follows_similarity():
+    """No floor: a barely-passing match must not read as mid-confidence."""
+    close = _resolve("crissy fielde")[0]
+    looser = _resolve("crisy feld")[0]
+    assert close.spot is looser.spot
+    assert close.score > looser.score
+    assert looser.score >= FUZZY_SCORE_CUTOFF / 100 * FUZZY_SCORE_CEILING
+    assert looser.score > 0.7
+
+
+def test_one_shared_word_is_not_a_match():
+    """WRatio gives any shared word 85.5; that must stay below the cutoff."""
+    assert _resolve("secret field") == []
+    assert _resolve("blorpington field") == []
 
 
 def test_a_miss_is_an_empty_list():

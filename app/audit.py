@@ -45,7 +45,7 @@ DEFAULT_PATH = "/var/lib/wind/traffic.db"
 
 # Bump only for a change in meaning the schema can't show (e.g. `score` moving to
 # a different scale). Shape changes are picked up without it.
-SCHEMA_REVISION = 1
+SCHEMA_REVISION = 2
 
 # JSON Schema keywords that are prose, not shape. Editing a docstring shouldn't
 # start a new version.

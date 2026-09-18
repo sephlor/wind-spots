@@ -14,8 +14,10 @@ from app.models import Candidate, GeoBias, MatchType, Spot
 EXACT_SCORE = 1.0
 ALIAS_SCORE = 0.95
 
-FUZZY_SCORE_CUTOFF = 85.0
-FUZZY_SCORE_FLOOR = 0.50
+# WRatio scores any two strings that share a single word 85.5 (its token-set
+# branch, scaled). Keep the cutoff above that, so one shared word such as "cove"
+# or "spot" is never a match on its own.
+FUZZY_SCORE_CUTOFF = 86.0
 FUZZY_SCORE_CEILING = 0.85
 
 DEFAULT_LIMIT = 5
@@ -47,11 +49,11 @@ def _distance(bias: GeoBias | None, lat: float, lon: float) -> float | None:
 
 def _fuzzy_score(raw: float) -> float:
     """
-    Scale a rapidfuzz score from the cutoff up to 100 onto the fuzzy score range.
+    A rapidfuzz score (0-100) as a candidate score, in proportion to the
+    similarity: a barely-passing match is not mid-confidence. Capped below the
+    alias score, so a fuzzy match never outranks a known name.
     """
-    span = 100.0 - FUZZY_SCORE_CUTOFF
-    fraction = (raw - FUZZY_SCORE_CUTOFF) / span if span else 1.0
-    return FUZZY_SCORE_FLOOR + fraction * (FUZZY_SCORE_CEILING - FUZZY_SCORE_FLOOR)
+    return raw / 100.0 * FUZZY_SCORE_CEILING
 
 
 class Resolver:
