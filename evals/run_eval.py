@@ -39,7 +39,12 @@ sys.path.insert(0, str(ROOT))
 
 from app.gazetteer import Gazetteer, load_spots, normalize  # noqa: E402
 from app.models import Candidate, GeoBias, MatchType, check_coordinates  # noqa: E402
+import app.resolver as resolver_module  # noqa: E402
 from app.resolver import DEFAULT_LIMIT, Resolver, haversine_km  # noqa: E402
+
+# Whether the resolver would have the caller ask before acting on a candidate.
+# A resolver with no such policy never asks.
+needs_confirmation = getattr(resolver_module, "needs_confirmation", lambda candidate: False)
 
 EVALS = pathlib.Path(__file__).resolve().parent
 EVAL_SET = EVALS / "eval_set.jsonl"
@@ -86,6 +91,9 @@ class EvalRow:
     bias: GeoBias | None = None
     expect_near: Near | None = None
     limit: int = DEFAULT_LIMIT
+    no_extras: bool = False
+    min_score: float | None = None
+    confirm: bool | None = None
     notes: str = ""
 
     def __post_init__(self) -> None:
@@ -115,6 +123,21 @@ class EvalRow:
             raise ValueError(f"limit must be a positive integer, got {self.limit!r}")
         if self.bias is not None:
             check_coordinates(self.bias.lat, self.bias.lon)
+        if not isinstance(self.no_extras, bool):
+            raise ValueError(f"no_extras must be true or false, got {self.no_extras!r}")
+        if self.no_extras and not self.gold_spot_ids:
+            raise ValueError("no_extras needs gold ids; use match 'none' to expect nothing")
+        if self.min_score is not None:
+            numeric = isinstance(self.min_score, (int, float)) and not isinstance(self.min_score, bool)
+            if not numeric or not 0 < self.min_score <= 1:
+                raise ValueError(f"min_score must be a number in (0, 1], got {self.min_score!r}")
+            if self.match is Match.NONE:
+                raise ValueError("min_score needs a first candidate; it can't go on match 'none'")
+        if self.confirm is not None:
+            if not isinstance(self.confirm, bool):
+                raise ValueError(f"confirm must be true or false, got {self.confirm!r}")
+            if self.match is Match.NONE:
+                raise ValueError("confirm needs a first candidate; it can't go on match 'none'")
 
     @property
     def key(self) -> str:
@@ -224,7 +247,24 @@ def _judge_near(row: EvalRow, candidates: list[Candidate]) -> tuple[bool, str]:
 
 
 def judge(row: EvalRow, candidates: list[Candidate], names: dict[str, str]) -> tuple[bool, str]:
-    """Apply the row's `match` rule. Returns (passed, reason if not)."""
+    """Apply the row's `match` rule, then `min_score`, `confirm` and `no_extras`.
+    Returns (passed, reason if not)."""
+    passed, reason = _judge_match(row, candidates, names)
+    if passed and row.confirm is not None and candidates:
+        asks = needs_confirmation(candidates[0])
+        if asks != row.confirm:
+            verb = "ask" if row.confirm else "act"
+            return False, f"expected to {verb} on {candidates[0].spot.name!r} (score {candidates[0].score:.3f}), but it does not"
+    if passed and row.min_score is not None and candidates and candidates[0].score < row.min_score:
+        return False, f"top hit scores {candidates[0].score:.3f}, expected at least {row.min_score:g}"
+    if passed and row.no_extras:
+        extra = _extras(row, candidates, names)
+        if extra:
+            return False, f"expected no other candidates, also got {_shown(extra)}"
+    return passed, reason
+
+
+def _judge_match(row: EvalRow, candidates: list[Candidate], names: dict[str, str]) -> tuple[bool, str]:
     absent = [g for g in row.gold_spot_ids if g not in names]
     if absent:
         return False, f"gold spot not in the corpus: {absent}"
