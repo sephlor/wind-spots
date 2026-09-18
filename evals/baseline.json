@@ -1,6 +1,6 @@
 {
-  "passed": 100,
-  "total": 104,
+  "passed": 102,
+  "total": 108,
   "matches": {
     "all": [
       3,
@@ -8,11 +8,11 @@
     ],
     "near": [
       13,
-      16
+      18
     ],
     "none": [
-      15,
-      15
+      17,
+      17
     ],
     "top": [
       69,
@@ -143,6 +143,10 @@
     "Boracay": "pass",
     "Bulabog Beach": "pass",
     "Mui Ne": "pass",
-    "Muine": "pass"
+    "Muine": "pass",
+    "Point Richmond @ 44.3,-89.2": "fail",
+    "Sausalito @ 37.8,-122.3": "fail",
+    "Sausalito": "pass",
+    "Mount Diablo @ 37.8,-122.3": "pass"
   }
 }

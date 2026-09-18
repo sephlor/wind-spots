@@ -102,3 +102,7 @@
 {"utterance": "Bulabog Beach", "gold_spot_ids": ["spot_01M0ZQJKTE1K0J3330SW8HPWFJ"], "match": "top", "layer": "alias", "notes": "Boracay's kite beach"}
 {"utterance": "Mui Ne", "gold_spot_ids": ["spot_01M0ZQJKTPMXRSQMBHPASD0YV3"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
 {"utterance": "Muine", "gold_spot_ids": ["spot_01M0ZQJKTPMXRSQMBHPASD0YV3"], "match": "top", "layer": "alias", "notes": "joined spelling"}
+{"utterance": "Point Richmond", "gold_spot_ids": [], "match": "near", "bias": {"lat": 44.3, "lon": -89.2}, "expect_near": {"lat": 44.33526, "lon": -89.15706, "within_km": 25}, "notes": "Same name as the Bay Area row, asked from Wisconsin: the local one wins, so the hint picks the nearest namesake rather than favouring California."}
+{"utterance": "Sausalito", "gold_spot_ids": [], "match": "near", "bias": {"lat": 37.8, "lon": -122.3}, "expect_near": {"lat": 37.85909, "lon": -122.48525, "within_km": 25}, "notes": "A real town with no spot in data/. Its Bolivian and Mexican namesakes are listed too; only the Marin one is near the caller."}
+{"utterance": "Sausalito", "gold_spot_ids": [], "match": "none", "notes": "Same town with no bias. Nothing says which of the world's Sausalitos is meant, so it stays unresolved instead of guessing."}
+{"utterance": "Mount Diablo", "gold_spot_ids": [], "match": "none", "bias": {"lat": 37.8, "lon": -122.3}, "notes": "Summit 35 km from the Bay Area, and Mount Diablo State Park 33 km. Neither is water; expect nothing."}
