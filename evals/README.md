@@ -29,7 +29,7 @@ malformed, and nothing was scored.
 Each line is parsed into an `EvalRow` (in `run_eval.py`), which rejects: invalid
 JSON, unknown or missing fields, a `match` or `layer` that doesn't exist, the
 wrong number of gold ids for the `match`, `layer` on a non-`top` row, a `near`
-row without `expect_near`, out-of-range coordinates, a `within_km` that isn't
+row without `expect_near`, `no_extras` on a row with no gold ids, a `min_score` outside (0, 1], a `min_score` or `confirm` on a `none` row, out-of-range coordinates, a `within_km` that isn't
 positive, a `limit` below 1, and a duplicate row. Every bad line is listed with
 its line number.
 
@@ -85,6 +85,17 @@ Optional fields:
   Keep it coarse (one decimal place).
 - `expect_near`: `{"lat", "lon", "within_km"?}`, where the top hit must land
   (default 25 km). Required for `near`; an extra check on any other row.
+- `no_extras`: on rows with gold ids, `true` fails the row if the candidates
+  include any other spot (homonyms of a gold spot excepted, as under **extra
+  candidates returned** below). Turn it on for rows that are already clean, so
+  noise creeping back in fails a row instead of only moving a count.
+- `min_score`: the first candidate must score at least this (0 to 1). For
+  fuzzy matches the score is the resolver's confidence, so this is how a row
+  says a typo of a known spot should not read as a coin flip.
+- `confirm`: `true` if the first candidate is too weak to act on, so the caller
+  should ask the user (`needs_confirmation` in `app/resolver.py`); `false` if it
+  is safe to act on. A `false` row guards a confirmation bar against asking
+  about a fair typo.
 - `limit`: how many candidates to ask for (default 5, the resolver's default).
   A `match: all` row with more gold ids than this can never pass.
 

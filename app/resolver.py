@@ -14,9 +14,22 @@ from app.models import Candidate, GeoBias, MatchType, Spot
 EXACT_SCORE = 1.0
 ALIAS_SCORE = 0.95
 
-FUZZY_SCORE_CUTOFF = 85.0
-FUZZY_SCORE_FLOOR = 0.50
+# WRatio scores any two strings that share a single word 85.5 (its token-set
+# branch, scaled). Keep the cutoff above that, so one shared word such as "cove"
+# or "spot" is never a match on its own.
+FUZZY_SCORE_CUTOFF = 86.0
 FUZZY_SCORE_CEILING = 0.85
+
+# Names and queries shorter than this take no part in fuzzy matching. A couple
+# of letters can't tell a typo from a coincidence: WRatio finds "ti" inside 36
+# other forms and "rak" inside "racetrak". Short names still match exactly, or
+# through an alias.
+FUZZY_MIN_LENGTH = 4
+
+# A best match that came from the fuzzy layer and scores below this is a guess,
+# not an answer: a typo of a known spot scores above it (0.77-0.82 in the eval
+# set), a coincidental overlap of letters does not.
+FUZZY_CONFIRM_BELOW = 0.76
 
 DEFAULT_LIMIT = 5
 
@@ -47,11 +60,20 @@ def _distance(bias: GeoBias | None, lat: float, lon: float) -> float | None:
 
 def _fuzzy_score(raw: float) -> float:
     """
-    Scale a rapidfuzz score from the cutoff up to 100 onto the fuzzy score range.
+    A rapidfuzz score (0-100) as a candidate score, in proportion to the
+    similarity: a barely-passing match is not mid-confidence. Capped below the
+    alias score, so a fuzzy match never outranks a known name.
     """
-    span = 100.0 - FUZZY_SCORE_CUTOFF
-    fraction = (raw - FUZZY_SCORE_CUTOFF) / span if span else 1.0
-    return FUZZY_SCORE_FLOOR + fraction * (FUZZY_SCORE_CEILING - FUZZY_SCORE_FLOOR)
+    return raw / 100.0 * FUZZY_SCORE_CEILING
+
+
+def needs_confirmation(best: Candidate) -> bool:
+    """
+    Whether the top candidate is too weak to act on without asking. An exact or
+    alias match never is; a fuzzy one is when its score is below
+    FUZZY_CONFIRM_BELOW.
+    """
+    return best.match_type is MatchType.FUZZY and best.score < FUZZY_CONFIRM_BELOW
 
 
 class Resolver:
@@ -118,9 +140,17 @@ class Resolver:
 
     def _fuzzy(self, normalized: str) -> list[tuple[Spot, float]]:
         """
-        Scan every surface form, names and aliases, for near matches.
+        Scan every surface form, names and aliases, for near matches. Queries and
+        forms shorter than FUZZY_MIN_LENGTH are skipped.
         """
-        forms = self._gazetteer.surface_forms
+        if len(normalized) < FUZZY_MIN_LENGTH:
+            return []
+
+        forms = [
+            (form, spot)
+            for form, spot in self._gazetteer.surface_forms
+            if len(form) >= FUZZY_MIN_LENGTH
+        ]
         if not forms:
             return []
 
