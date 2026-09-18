@@ -20,8 +20,8 @@ from pydantic import Field
 from app.audit import TrafficLog
 from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast
 from app.gazetteer import Gazetteer, load_spots
-from app.models import GeoBias, Tier, response_dataclass
-from app.resolver import Resolver
+from app.models import Candidate, GeoBias, Tier, response_dataclass
+from app.resolver import Resolver, needs_confirmation
 
 # "WIND" on a phone keypad.
 PORT = 9463
@@ -29,6 +29,9 @@ PORT = 9463
 HOST = "0.0.0.0"
 
 MAX_SPOTS_PER_REQUEST = 25
+
+# How many near matches to offer when a name is too weak to act on.
+MAX_SUGGESTIONS = 3
 
 TRAFFIC_LOG = TrafficLog.from_env()
 
@@ -88,6 +91,21 @@ OMIT_IF_NONE = Field(exclude_if=lambda value: value is None)
 
 
 @response_dataclass
+class SpotCandidate:
+    """A possible match for a name that was too weak to act on."""
+
+    spot: str
+    id: str
+    slug: str
+    lat: float
+    lon: float
+    match_type: str
+    score: float
+    tier: str
+    distance_km: Annotated[float | None, OMIT_IF_NONE] = None
+
+
+@response_dataclass
 class SpotResult:
     """One requested spot: where it resolved, its forecast, or its error."""
 
@@ -101,6 +119,8 @@ class SpotResult:
     tier: Annotated[str | None, OMIT_IF_NONE] = None
     distance_km: Annotated[float | None, OMIT_IF_NONE] = None
     note: Annotated[str | None, OMIT_IF_NONE] = None
+    needs_confirmation: Annotated[bool | None, OMIT_IF_NONE] = None
+    candidates: Annotated[list[SpotCandidate] | None, OMIT_IF_NONE] = None
     forecast: Annotated[Forecast | None, OMIT_IF_NONE] = None
     error: Annotated[str | None, OMIT_IF_NONE] = None
 
@@ -117,6 +137,20 @@ mcp = MCPServer(name="wind-forecast-server")
 def _error(name: str, message: str) -> SpotResult:
     """One spot's failure, in that spot's slot."""
     return SpotResult(spot=name, error=message)
+
+
+def _suggestion(candidate: Candidate) -> SpotCandidate:
+    return SpotCandidate(
+        spot=candidate.spot.name,
+        id=candidate.spot.id,
+        slug=candidate.spot.slug,
+        lat=candidate.spot.lat,
+        lon=candidate.spot.lon,
+        match_type=candidate.match_type.value,
+        score=candidate.score,
+        tier=candidate.spot.tier.value,
+        distance_km=candidate.distance_km,
+    )
 
 
 def _as_query(spot: "SpotQuery | str | dict") -> SpotQuery:
@@ -141,10 +175,10 @@ async def _locate(
 
     Resolution is local with no network call.
     """
-    candidates = await RESOLVER.resolve(query.name, bias=bias, limit=1)
+    candidates = await RESOLVER.resolve(query.name, bias=bias, limit=MAX_SUGGESTIONS)
+    best = candidates[0] if candidates else None
 
-    if candidates:
-        best = candidates[0]
+    if best is not None and not needs_confirmation(best):
         return SpotResult(
             spot=best.spot.name,
             id=best.spot.id,
@@ -157,6 +191,8 @@ async def _locate(
             distance_km=best.distance_km,
         ), None
 
+    # The caller's coordinates settle a weak match: they were sent for a name
+    # this server couldn't place with confidence.
     if query.lat is not None and query.lon is not None:
         return SpotResult(
             spot=query.name,
@@ -168,6 +204,22 @@ async def _locate(
                 "verified launch. Pass that on to the user."
             ),
         ), None
+
+    if best is not None:
+        return None, SpotResult(
+            spot=query.name,
+            needs_confirmation=True,
+            candidates=[_suggestion(c) for c in candidates],
+            error=(
+                f"{query.name!r} doesn't match any known spot well enough to "
+                "fetch a forecast. The closest are in `candidates`, and they may "
+                "not be what was meant. Ask the user which one they mean (or "
+                "whether it is none of them), then ask again with that "
+                "candidate's exact name. If none fits and you know roughly where "
+                'it is, ask again as {"name": ..., "lat": ..., "lon": ...}. '
+                "Never report a candidate's wind as if it were the place asked for."
+            ),
+        )
 
     return None, _error(
         query.name,
@@ -250,6 +302,12 @@ async def get_wind_forecast(
     once as an object only if you can place it; otherwise tell the user plainly
     that you could not find it. Do not invent coordinates for a place you do not
     recognize, and do not put a city centre where a launch should be.
+
+    A spot may instead come back with "needs_confirmation": true and a list of
+    "candidates". That means the name only loosely matched known spots and NO
+    forecast was fetched. Ask the user which candidate they meant (or none),
+    then ask again with that candidate's exact name. Never present a
+    candidate's wind as the answer for the name the user gave.
 
     SAY WHERE THE USER IS, using `near`: {"lat": ..., "lon": ...}. Spot names are
     local vocabulary and they repeat -- there is a Long Beach in California,

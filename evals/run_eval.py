@@ -39,12 +39,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.gazetteer import Gazetteer, load_spots, normalize  # noqa: E402
 from app.models import Candidate, GeoBias, MatchType, check_coordinates  # noqa: E402
-import app.resolver as resolver_module  # noqa: E402
-from app.resolver import DEFAULT_LIMIT, Resolver, haversine_km  # noqa: E402
-
-# Whether the resolver would have the caller ask before acting on a candidate.
-# A resolver with no such policy never asks.
-needs_confirmation = getattr(resolver_module, "needs_confirmation", lambda candidate: False)
+from app.resolver import DEFAULT_LIMIT, Resolver, haversine_km, needs_confirmation  # noqa: E402
 
 EVALS = pathlib.Path(__file__).resolve().parent
 EVAL_SET = EVALS / "eval_set.jsonl"

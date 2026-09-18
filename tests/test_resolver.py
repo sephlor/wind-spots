@@ -14,9 +14,11 @@ from app.resolver import (
     ALIAS_SCORE,
     EXACT_SCORE,
     FUZZY_SCORE_CEILING,
+    FUZZY_CONFIRM_BELOW,
     FUZZY_SCORE_CUTOFF,
     Resolver,
     haversine_km,
+    needs_confirmation,
 )
 
 # --- spots fixture ---------------------------------------------------------
@@ -160,6 +162,24 @@ def test_a_miss_is_an_empty_list():
 def test_scores_are_ordered_descending():
     hits = _resolve("3rd ave")
     assert hits == sorted(hits, key=lambda c: -c.score)
+
+
+def test_only_a_weak_fuzzy_match_needs_confirmation():
+    exact, alias, close_typo, weak_typo = (
+        _resolve("Crissy Field")[0],
+        _resolve("crissy")[0],
+        _resolve("crissy fielx")[0],
+        _resolve("crisy feild")[0],
+    )
+    assert [c.match_type for c in (exact, alias, close_typo, weak_typo)] == [
+        MatchType.EXACT, MatchType.ALIAS, MatchType.FUZZY, MatchType.FUZZY,
+    ]
+    assert not needs_confirmation(exact)
+    assert not needs_confirmation(alias)
+    assert close_typo.score >= FUZZY_CONFIRM_BELOW
+    assert not needs_confirmation(close_typo)
+    assert weak_typo.score < FUZZY_CONFIRM_BELOW
+    assert needs_confirmation(weak_typo)
 
 
 # --- haversine -------------------------------------------------------------

@@ -1,5 +1,5 @@
 {
-  "passed": 52,
+  "passed": 53,
   "total": 64,
   "matches": {
     "all": [
@@ -15,7 +15,7 @@
       13
     ],
     "top": [
-      27,
+      28,
       33
     ]
   },
@@ -29,7 +29,7 @@
       9
     ],
     "fuzzy": [
-      10,
+      11,
       13
     ]
   },
@@ -98,7 +98,7 @@
     "zzzz unknown spot @ 37.8,-122.4": "pass",
     "sherman isle": "pass",
     "ocean beech": "pass",
-    "crisy feild": "fail",
+    "crisy feild": "pass",
     "rac": "fail",
     "gar": "fail",
     "pre": "fail",

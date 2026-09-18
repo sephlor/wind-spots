@@ -85,7 +85,15 @@ says what happened:
 | resolved, fetched | yes | yes | yes | no |
 | caller coordinates, fetched | no — plus a `note` | yes | yes | no |
 | located, forecast failed | as above | yes | no | yes |
+| too weak a match to act on | no — `needs_confirmation` and up to 3 `candidates` | no | no | yes |
 | not located (unresolved, or over the limit) | no | no | no | yes |
+
+**A fuzzy match below a confidence bar is not acted on.** A typo of a known
+spot scores well above it; a coincidental overlap of letters does not
+(`FUZZY_CONFIRM_BELOW` in `app/resolver.py`). Such a spot comes back with
+`needs_confirmation` and its closest candidates instead of a forecast, so the
+caller asks the user rather than reporting the wrong place's wind. Caller
+coordinates for that name are used instead, as for an unknown name.
 
 **Resolution always runs, even when the caller supplies coordinates.** A known
 name wins with its own launch coordinates; the caller's are a fallback for
@@ -132,7 +140,7 @@ gazetteer hasn't learned, and it is invisible unless something writes it down.
 |---|---|---|
 | `get_wind_forecast_calls` | call | time, duration, client name, session id, any exception, `schema_version`, and the raw `request_json` / `response_json` |
 | `get_wind_forecast_schemas` | tool schema version | the tool's published input/output schema (titles and descriptions stripped), its hash, and when it was first seen |
-| `get_wind_forecast_spots` | requested spot | query, how it was sent (`input_form`), caller `query_lat`/`query_lon`, `resolution_outcome` (`resolved`, `caller_coords`, `unresolved`, `over_limit`), matched spot, match type, score, tier, distance, `forecast_status` (`ok`, `failed`, `skipped`) and the `error` returned for that spot |
+| `get_wind_forecast_spots` | requested spot | query, how it was sent (`input_form`), caller `query_lat`/`query_lon`, `resolution_outcome` (`resolved`, `caller_coords`, `needs_confirmation`, `unresolved`, `over_limit`), matched spot, match type, score, tier, distance (for `needs_confirmation`, the best guess's match type, score, tier and distance, but no matched spot), `forecast_status` (`ok`, `failed`, `skipped`) and the `error` returned for that spot |
 | `get_wind_forecast_calls_summary` (view) | call | `hours` and `near` pulled from the request, spot/located/forecast counts, and `status` (`ok`, `partial`, `failed`, `exception`) |
 | `external_api_calls` | outbound call to a third-party API | `call_id` (the `get_wind_forecast_calls` row that made it, NULL outside a tool call), `provider`/`purpose` (e.g. `open-meteo`/`forecast`), `duration_ms`, `status` (`ok`, `error`), `http_status`, `lat`/`lon` or `query`, and `error` |
 

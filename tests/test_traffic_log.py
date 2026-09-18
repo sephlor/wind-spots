@@ -262,6 +262,53 @@ def test_tool_logs_each_resolution_outcome(db, forecast_ok):
     assert (summary["spot_count"], summary["located_count"], summary["forecast_count"]) == (3, 2, 2)
 
 
+# Two typos of KNOWN_SPOT: close enough to suggest it, too far to act on.
+WEAK_TYPO = "crisy feild"
+
+
+def test_a_weak_match_asks_instead_of_forecasting(db, forecast_ok):
+    result = call_tool({"spots": [WEAK_TYPO]})
+    assert not result.is_error
+
+    [entry] = json.loads(result.content[0].text)["forecasts"]
+    assert entry["spot"] == WEAK_TYPO
+    assert entry["needs_confirmation"] is True
+    assert entry["candidates"][0]["spot"] == KNOWN_SPOT
+    assert entry["candidates"][0]["match_type"] == "fuzzy"
+    assert entry["error"]
+    assert not {"forecast", "id", "lat", "lon"} & set(entry)
+    assert result.structured_content["forecasts"] == [entry]
+
+    [spot] = spot_rows(db)
+    assert spot["resolution_outcome"] == "needs_confirmation"
+    assert spot["spot_id"] is None
+    assert spot["match_type"] == "fuzzy"
+    assert spot["score"] == entry["candidates"][0]["score"]
+    assert spot["forecast_status"] == "skipped"
+    [summary] = rows(db, "SELECT * FROM get_wind_forecast_calls_summary")
+    assert (summary["spot_count"], summary["located_count"], summary["forecast_count"]) == (1, 0, 0)
+
+
+def test_a_close_typo_is_still_forecast(db, forecast_ok):
+    result = call_tool({"spots": ["crissy fielx"]})
+
+    [entry] = json.loads(result.content[0].text)["forecasts"]
+    assert entry["match_type"] == "fuzzy" and entry["spot"] == KNOWN_SPOT
+    assert "needs_confirmation" not in entry
+    assert entry["forecast"]["current"]["wind_speed_kt"] == 18.0
+
+
+def test_caller_coordinates_settle_a_weak_match(db, forecast_ok):
+    result = call_tool({"spots": [{"name": WEAK_TYPO, "lat": 37.8, "lon": -122.46}]})
+
+    [entry] = json.loads(result.content[0].text)["forecasts"]
+    assert "needs_confirmation" not in entry and "id" not in entry
+    assert entry["tier"] == "unknown" and entry["note"]
+    assert entry["forecast"]["current"]["wind_speed_kt"] == 18.0
+    [spot] = spot_rows(db)
+    assert spot["resolution_outcome"] == "caller_coords"
+
+
 def test_calls_share_a_schema_version(db, forecast_ok):
     call_tool({"spots": [KNOWN_SPOT]})
     call_tool({"spots": [UNKNOWN_SPOT]})

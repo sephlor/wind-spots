@@ -194,7 +194,8 @@ class SpotRecord:
     input_form: str  # string | object
     query_lat: float | None = None
     query_lon: float | None = None
-    resolution_outcome: str = "unresolved"  # resolved | caller_coords | unresolved | over_limit
+    # resolved | caller_coords | needs_confirmation | unresolved | over_limit
+    resolution_outcome: str = "unresolved"
     spot_id: str | None = None
     match_type: str | None = None
     score: float | None = None
@@ -216,7 +217,8 @@ def spot_records(request: dict, response: dict | None, max_spots: int) -> list[S
     """One SpotRecord per requested spot, read off the tool's request and response.
 
     Relies on the response shape: a resolved spot carries `id`, a spot located
-    from caller coordinates carries `lat` but no `id`, a fetched spot carries
+    from caller coordinates carries `lat` but no `id`, a spot too weak to act on
+    carries `needs_confirmation` and `candidates`, a fetched spot carries
     `forecast`, and any failure carries `error`. Unset fields are absent.
     """
     if response is None:
@@ -246,6 +248,14 @@ def spot_records(request: dict, response: dict | None, max_spots: int) -> list[S
         elif "lat" in entry:
             record.resolution_outcome = "caller_coords"
             record.tier = entry.get("tier")
+        elif entry.get("needs_confirmation"):
+            # The best guess is logged, but `spot_id` stays empty: nothing resolved.
+            record.resolution_outcome = "needs_confirmation"
+            best = entry["candidates"][0]
+            record.match_type = best.get("match_type")
+            record.score = best.get("score")
+            record.tier = best.get("tier")
+            record.distance_km = best.get("distance_km")
 
         if "forecast" in entry:
             record.forecast_status = "ok"

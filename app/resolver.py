@@ -20,6 +20,11 @@ ALIAS_SCORE = 0.95
 FUZZY_SCORE_CUTOFF = 86.0
 FUZZY_SCORE_CEILING = 0.85
 
+# A best match that came from the fuzzy layer and scores below this is a guess,
+# not an answer: a typo of a known spot scores above it (0.77-0.82 in the eval
+# set), a coincidental overlap of letters does not.
+FUZZY_CONFIRM_BELOW = 0.76
+
 DEFAULT_LIMIT = 5
 
 # Mean earth radius.
@@ -54,6 +59,15 @@ def _fuzzy_score(raw: float) -> float:
     alias score, so a fuzzy match never outranks a known name.
     """
     return raw / 100.0 * FUZZY_SCORE_CEILING
+
+
+def needs_confirmation(best: Candidate) -> bool:
+    """
+    Whether the top candidate is too weak to act on without asking. An exact or
+    alias match never is; a fuzzy one is when its score is below
+    FUZZY_CONFIRM_BELOW.
+    """
+    return best.match_type is MatchType.FUZZY and best.score < FUZZY_CONFIRM_BELOW
 
 
 class Resolver:
