@@ -81,6 +81,7 @@ async def _fetch_payload(
     async with log.logged_external_call(
         provider="open-meteo", purpose="forecast", lat=lat, lon=lon
     ) as call:
+        # TODO: share this httpx-error-to-code mapping when a second provider lands.
         try:
             response = await client.get(OPEN_METEO_URL, params=params, timeout=TIMEOUT_SECONDS)
             response.raise_for_status()

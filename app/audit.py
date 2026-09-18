@@ -416,43 +416,32 @@ class TrafficLog:
     ) -> None:
         """Write one call and its spots in one transaction. Never raises --
         logging cannot fail a request."""
-        if self.path is None:
-            return
-        try:
-            with self._lock:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                conn = sqlite3.connect(self.path)
-                try:
-                    conn.executescript(SCHEMA)
-                    with conn:
-                        schema_id = None
-                        if schema is not None:
-                            schema_hash, schema_json = schema
-                            conn.execute(INSERT_SCHEMA, (schema_hash, schema_json, ts))
-                            [schema_id] = conn.execute(SELECT_SCHEMA, (schema_hash,)).fetchone()
-                        cursor = conn.execute(
-                            INSERT_CALL,
-                            (
-                                ts,
-                                duration_ms,
-                                schema_id,
-                                exception,
-                                client_name,
-                                session_id,
-                                _dumps(request),
-                                _dumps(response),
-                            ),
-                        )
-                        conn.executemany(
-                            INSERT_SPOT,
-                            [(cursor.lastrowid, *astuple(spot)) for spot in spots],
-                        )
-                finally:
-                    conn.close()
-        except Exception:
-            if not self._warned:
-                self._warned = True
-                logger.warning("Traffic log unavailable at %s; continuing.", self.path)
+
+        def insert(conn: sqlite3.Connection) -> None:
+            schema_id = None
+            if schema is not None:
+                schema_hash, schema_json = schema
+                conn.execute(INSERT_SCHEMA, (schema_hash, schema_json, ts))
+                [schema_id] = conn.execute(SELECT_SCHEMA, (schema_hash,)).fetchone()
+            cursor = conn.execute(
+                INSERT_CALL,
+                (
+                    ts,
+                    duration_ms,
+                    schema_id,
+                    exception,
+                    client_name,
+                    session_id,
+                    _dumps(request),
+                    _dumps(response),
+                ),
+            )
+            conn.executemany(
+                INSERT_SPOT,
+                [(cursor.lastrowid, *astuple(spot)) for spot in spots],
+            )
+
+        self._write(insert)
 
     def record_external_call(
         self,
@@ -470,6 +459,16 @@ class TrafficLog:
     ) -> None:
         """Write one outbound call to a third-party API. Never raises --
         logging cannot fail a request."""
+        self._write(
+            lambda conn: conn.execute(
+                INSERT_EXTERNAL_CALL,
+                (ts, provider, purpose, duration_ms, status, http_status, lat, lon, query, error),
+            )
+        )
+
+    def _write(self, insert: Callable[[sqlite3.Connection], object]) -> None:
+        """Run `insert` in one transaction against the log. Never raises --
+        logging cannot fail a request."""
         if self.path is None:
             return
         try:
@@ -479,10 +478,7 @@ class TrafficLog:
                 try:
                     conn.executescript(SCHEMA)
                     with conn:
-                        conn.execute(
-                            INSERT_EXTERNAL_CALL,
-                            (ts, provider, purpose, duration_ms, status, http_status, lat, lon, query, error),
-                        )
+                        insert(conn)
                 finally:
                     conn.close()
         except Exception:
