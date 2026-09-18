@@ -327,3 +327,62 @@ def test_crash_still_writes_the_call(db, monkeypatch):
     assert spot_rows(db) == []
     [summary] = rows(db, "SELECT status FROM get_wind_forecast_calls_summary")
     assert summary["status"] == "exception"
+
+
+# --- External calls and the tool call that made them -------------------------
+
+
+def external_rows(db):
+    return rows(db, "SELECT * FROM external_api_calls ORDER BY id")
+
+
+def test_external_calls_carry_the_id_of_the_tool_call_that_made_them(db, monkeypatch):
+    async def fetch(client, lat, lon, hours, log):
+        async with log.logged_external_call(provider="test", purpose="forecast", lat=lat, lon=lon):
+            return FORECAST
+
+    monkeypatch.setattr(server, "fetch_forecast", fetch)
+    call_tool({"spots": [KNOWN_SPOT, "Sherman Island"]})
+    call_tool({"spots": [KNOWN_SPOT]})
+
+    first, second = rows(db, "SELECT id FROM get_wind_forecast_calls ORDER BY id")
+    calls = external_rows(db)
+    assert [c["call_id"] for c in calls] == [first["id"], first["id"], second["id"]]
+    assert {c["provider"] for c in calls} == {"test"}
+
+
+def test_external_calls_are_kept_when_the_tool_raises_afterwards(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+
+    async def schema():
+        return SCHEMA
+
+    @log.logs_calls(max_spots=25, schema=schema)
+    async def tool(spots: list, ctx=None):
+        async with log.logged_external_call(provider="test", purpose="forecast"):
+            pass
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(tool(["a"]))
+
+    [call] = rows(db, "SELECT id, exception FROM get_wind_forecast_calls")
+    [external] = external_rows(db)
+    assert "boom" in call["exception"]
+    assert external["call_id"] == call["id"]
+
+
+def test_external_call_outside_a_tool_call_has_no_call_id(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+
+    async def go():
+        async with log.logged_external_call(provider="test", purpose="geocode", query="tarifa"):
+            pass
+
+    asyncio.run(go())
+
+    [call] = external_rows(db)
+    assert call["call_id"] is None
+    assert (call["provider"], call["purpose"], call["query"]) == ("test", "geocode", "tarifa")

@@ -15,9 +15,10 @@ get_wind_forecast_schemas. A schema gets a new id the first time a call is
 logged with it, so changing the request or response shape versions the log
 without anyone bumping a number.
 
-External API calls are logged independently of the tool call, by whichever
-module makes the request (`forecast.py` today) through
-`TrafficLog.logged_external_call`. `provider` + `purpose` (e.g.
+External API calls are logged by whichever module makes the request
+(`forecast.py` today) through `TrafficLog.logged_external_call`. Made during a
+tool call, they are written with that call and carry its `call_id`; made
+outside one, `call_id` is NULL. `provider` + `purpose` (e.g.
 `("open-meteo", "forecast")`, `("nominatim", "geocode")`) is what makes this
 generalize to future providers without changing shape.
 """
@@ -34,6 +35,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import astuple, dataclass, fields
 from datetime import datetime, timezone
 
@@ -94,6 +96,7 @@ CREATE INDEX IF NOT EXISTS gwf_spots_spot_id ON get_wind_forecast_spots(spot_id)
 
 CREATE TABLE IF NOT EXISTS external_api_calls (
     id          INTEGER PRIMARY KEY,
+    call_id     INTEGER REFERENCES get_wind_forecast_calls(id),
     ts          TEXT    NOT NULL,
     provider    TEXT    NOT NULL,
     purpose     TEXT    NOT NULL,
@@ -105,6 +108,7 @@ CREATE TABLE IF NOT EXISTS external_api_calls (
     query       TEXT,
     error       TEXT
 );
+CREATE INDEX IF NOT EXISTS external_calls_call_id  ON external_api_calls(call_id);
 CREATE INDEX IF NOT EXISTS external_calls_ts       ON external_api_calls(ts);
 CREATE INDEX IF NOT EXISTS external_calls_provider ON external_api_calls(provider, purpose);
 
@@ -139,13 +143,37 @@ INSERT_CALL = (
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
-INSERT_EXTERNAL_CALL = (
-    "INSERT INTO external_api_calls"
-    " (ts, provider, purpose, duration_ms, status, http_status, lat, lon, query, error)"
-    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+logger = logging.getLogger(__name__)
+
+# External calls made while a tool call is running, collected so they can be
+# written with that call's id. None outside a tool call.
+_pending_external_calls: ContextVar["list[ExternalCallRecord] | None"] = ContextVar(
+    "pending_external_calls", default=None
 )
 
-logger = logging.getLogger(__name__)
+
+@dataclass
+class ExternalCallRecord:
+    """One outbound call, as a row in external_api_calls."""
+
+    ts: str
+    provider: str
+    purpose: str
+    duration_ms: int
+    status: str  # ok | error
+    http_status: int | None = None
+    lat: float | None = None
+    lon: float | None = None
+    query: str | None = None
+    error: str | None = None
+
+
+EXTERNAL_COLUMNS = [f.name for f in fields(ExternalCallRecord)]
+
+INSERT_EXTERNAL_CALL = (
+    f"INSERT INTO external_api_calls (call_id, {', '.join(EXTERNAL_COLUMNS)})"
+    f" VALUES (?, {', '.join('?' for _ in EXTERNAL_COLUMNS)})"
+)
 
 
 @dataclass
@@ -320,7 +348,7 @@ class TrafficLog:
                 outcome.error = repr(exc)
             raise
         finally:
-            self.record_external_call(
+            record = ExternalCallRecord(
                 ts=ts,
                 provider=provider,
                 purpose=purpose,
@@ -332,6 +360,11 @@ class TrafficLog:
                 query=query,
                 error=outcome.error,
             )
+            pending = _pending_external_calls.get()
+            if pending is not None:
+                pending.append(record)
+            else:
+                self.record_external_call(record)
 
     def logs_calls(self, *, max_spots: int, schema: Callable[[], Awaitable[dict]]):
         """Decorator for get_wind_forecast: log every call that reaches it,
@@ -370,6 +403,8 @@ class TrafficLog:
 
                 response = None
                 exception = None
+                external_calls: list[ExternalCallRecord] = []
+                token = _pending_external_calls.set(external_calls)
                 try:
                     response = await fn(*args, **kwargs)
                     return response
@@ -377,6 +412,7 @@ class TrafficLog:
                     exception = repr(exc)
                     raise
                 finally:
+                    _pending_external_calls.reset(token)
                     duration_ms = round((time.monotonic() - started) * 1000)
                     try:
                         # The response as sent: unset fields omitted.
@@ -392,6 +428,7 @@ class TrafficLog:
                         request=request,
                         response=response_data,
                         spots=spots,
+                        external_calls=external_calls,
                         exception=exception,
                         client_name=client_name,
                         session_id=session_id,
@@ -410,12 +447,13 @@ class TrafficLog:
         request: dict,
         response: dict | None,
         spots: list[SpotRecord],
+        external_calls: list[ExternalCallRecord] = (),
         exception: str | None = None,
         client_name: str | None = None,
         session_id: str | None = None,
     ) -> None:
-        """Write one call and its spots in one transaction. Never raises --
-        logging cannot fail a request."""
+        """Write one call, its spots, and the external calls it made in one
+        transaction. Never raises -- logging cannot fail a request."""
 
         def insert(conn: sqlite3.Connection) -> None:
             schema_id = None
@@ -440,31 +478,17 @@ class TrafficLog:
                 INSERT_SPOT,
                 [(cursor.lastrowid, *astuple(spot)) for spot in spots],
             )
+            conn.executemany(
+                INSERT_EXTERNAL_CALL,
+                [(cursor.lastrowid, *astuple(call)) for call in external_calls],
+            )
 
         self._write(insert)
 
-    def record_external_call(
-        self,
-        *,
-        ts: str,
-        provider: str,
-        purpose: str,
-        duration_ms: int,
-        status: str,
-        http_status: int | None = None,
-        lat: float | None = None,
-        lon: float | None = None,
-        query: str | None = None,
-        error: str | None = None,
-    ) -> None:
-        """Write one outbound call to a third-party API. Never raises --
-        logging cannot fail a request."""
-        self._write(
-            lambda conn: conn.execute(
-                INSERT_EXTERNAL_CALL,
-                (ts, provider, purpose, duration_ms, status, http_status, lat, lon, query, error),
-            )
-        )
+    def record_external_call(self, record: ExternalCallRecord) -> None:
+        """Write one outbound call made outside any tool call, so with no
+        `call_id`. Never raises -- logging cannot fail a request."""
+        self._write(lambda conn: conn.execute(INSERT_EXTERNAL_CALL, (None, *astuple(record))))
 
     def _write(self, insert: Callable[[sqlite3.Connection], object]) -> None:
         """Run `insert` in one transaction against the log. Never raises --

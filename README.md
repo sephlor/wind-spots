@@ -123,7 +123,7 @@ invisible unless something writes it down.
 | `get_wind_forecast_schemas` | tool schema version | the tool's published input/output schema (titles and descriptions stripped), its hash, and when it was first seen |
 | `get_wind_forecast_spots` | requested spot | query, how it was sent (`input_form`), caller `query_lat`/`query_lon`, `resolution_outcome` (`resolved`, `caller_coords`, `unresolved`, `over_limit`), matched spot, match type, score, tier, distance, `forecast_status` (`ok`, `failed`, `skipped`) and the `error` returned for that spot |
 | `get_wind_forecast_calls_summary` (view) | call | `hours` and `near` pulled from the request, spot/located/forecast counts, and `status` (`ok`, `partial`, `failed`, `exception`) |
-| `external_api_calls` | outbound call to a third-party API | `provider`/`purpose` (e.g. `open-meteo`/`forecast`), `duration_ms`, `status` (`ok`, `error`), `http_status`, `lat`/`lon` or `query`, and `error` |
+| `external_api_calls` | outbound call to a third-party API | `call_id` (the `get_wind_forecast_calls` row that made it, NULL outside a tool call), `provider`/`purpose` (e.g. `open-meteo`/`forecast`), `duration_ms`, `status` (`ok`, `error`), `http_status`, `lat`/`lon` or `query`, and `error` |
 
 Logging is through a decorator on the tool (`TrafficLog.logs_calls` in
 `app/audit.py`). A call and its spots are written in one transaction when the
@@ -131,14 +131,18 @@ call finishes. Spot rows are read off the request and response, so a call that
 raises gets its call row (with the exception) but no spot rows. Calls the SDK
 rejects before the tool runs, such as malformed arguments, are not logged.
 
-`external_api_calls` is separate: it tracks load on providers we don't
-control, independent of whether the call happened to come from a resolved
-spot. Whichever module makes the request calls `TrafficLog.logged_external_call`
-around it (`app/forecast.py` does this for every Open-Meteo call); a future
-geocoder logs the same way under its own `provider`/`purpose`. It isn't tied
-to a `get_wind_forecast_calls` row, so a single tool call that fans out to
-several spots shows up as several `external_api_calls` rows, correlated by
-timestamp rather than a foreign key.
+`external_api_calls` tracks load on providers we don't control. Whichever
+module makes the request calls `TrafficLog.logged_external_call` around it
+(`app/forecast.py` does this for every Open-Meteo call); a future geocoder logs
+the same way under its own `provider`/`purpose`. Calls made during a tool call
+are collected and written in the same transaction as that call, so they carry
+its `call_id` even if the tool raises. External cost per tool call:
+
+```sql
+select c.id, c.ts, count(e.id) as external_calls, sum(e.duration_ms) as external_ms
+from get_wind_forecast_calls c left join external_api_calls e on e.call_id = c.id
+group by c.id order by c.id desc limit 20;
+```
 
 The response is typed (`ForecastResponse` in `app/server.py`), so the tool
 publishes an output schema. The first call logged with a new input or output
