@@ -1,12 +1,12 @@
 """
-Traffic log: the two tables, the summary view, and what the tool writes.
+Traffic log: the tables, the summary view, external call rows, and what the tool writes.
 """
 
 import asyncio
 import json
-import sqlite3
 
 import pytest
+from conftest import rows
 from mcp.client import Client
 from mcp.types import Implementation
 
@@ -28,15 +28,6 @@ FORECAST = Forecast(
     ),
     hourly=(),
 )
-
-
-def rows(path, sql, *params):
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    try:
-        return [dict(row) for row in conn.execute(sql, params)]
-    finally:
-        conn.close()
 
 
 SCHEMA = {"input": {"type": "object"}, "output": {"type": "object"}}
@@ -184,7 +175,7 @@ def db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def forecast_ok(monkeypatch):
-    async def fake(client, lat, lon, hours):
+    async def fake(client, lat, lon, hours, log):
         return FORECAST
 
     monkeypatch.setattr(server, "fetch_forecast", fake)
@@ -282,7 +273,7 @@ def test_calls_share_a_schema_version(db, forecast_ok):
 
 
 def test_forecast_failure_keeps_resolution(db, monkeypatch):
-    async def fail(client, lat, lon, hours):
+    async def fail(client, lat, lon, hours, log):
         raise ForecastUnavailable("Open-Meteo timed out.")
 
     monkeypatch.setattr(server, "fetch_forecast", fail)
@@ -327,3 +318,62 @@ def test_crash_still_writes_the_call(db, monkeypatch):
     assert spot_rows(db) == []
     [summary] = rows(db, "SELECT status FROM get_wind_forecast_calls_summary")
     assert summary["status"] == "exception"
+
+
+# --- External calls and the tool call that made them -------------------------
+
+
+def external_rows(db):
+    return rows(db, "SELECT * FROM external_api_calls ORDER BY id")
+
+
+def test_external_calls_carry_the_id_of_the_tool_call_that_made_them(db, monkeypatch):
+    async def fetch(client, lat, lon, hours, log):
+        async with log.logged_external_call(provider="test", purpose="forecast", lat=lat, lon=lon):
+            return FORECAST
+
+    monkeypatch.setattr(server, "fetch_forecast", fetch)
+    call_tool({"spots": [KNOWN_SPOT, "Sherman Island"]})
+    call_tool({"spots": [KNOWN_SPOT]})
+
+    first, second = rows(db, "SELECT id FROM get_wind_forecast_calls ORDER BY id")
+    calls = external_rows(db)
+    assert [c["call_id"] for c in calls] == [first["id"], first["id"], second["id"]]
+    assert {c["provider"] for c in calls} == {"test"}
+
+
+def test_external_calls_are_kept_when_the_tool_raises_afterwards(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+
+    async def schema():
+        return SCHEMA
+
+    @log.logs_calls(max_spots=25, schema=schema)
+    async def tool(spots: list, ctx=None):
+        async with log.logged_external_call(provider="test", purpose="forecast"):
+            pass
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(tool(["a"]))
+
+    [call] = rows(db, "SELECT id, exception FROM get_wind_forecast_calls")
+    [external] = external_rows(db)
+    assert "boom" in call["exception"]
+    assert external["call_id"] == call["id"]
+
+
+def test_external_call_outside_a_tool_call_has_no_call_id(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+
+    async def go():
+        async with log.logged_external_call(provider="test", purpose="geocode", query="tarifa"):
+            pass
+
+    asyncio.run(go())
+
+    [call] = external_rows(db)
+    assert call["call_id"] is None
+    assert (call["provider"], call["purpose"], call["query"]) == ("test", "geocode", "tarifa")

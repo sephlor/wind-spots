@@ -191,7 +191,7 @@ async def _fetch_one(
     other spots with it.
     """
     try:
-        forecast = await fetch_forecast(client, located.lat, located.lon, hours)
+        forecast = await fetch_forecast(client, located.lat, located.lon, hours, TRAFFIC_LOG)
     except ForecastUnavailable as exc:
         return dataclasses.replace(located, error=str(exc))
     except Exception as exc:  # noqa: BLE001 -- see docstring

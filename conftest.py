@@ -7,5 +7,16 @@ can import the server, so a test run never appends fixture queries to a real log
 """
 
 import os
+import sqlite3
 
 os.environ["TRAFFIC_LOG"] = "off"
+
+
+def rows(path, sql, *params):
+    """Rows of a query against a traffic log file, as dicts."""
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(row) for row in conn.execute(sql, params)]
+    finally:
+        conn.close()

@@ -8,7 +8,9 @@ import pathlib
 
 import httpx
 import pytest
+from conftest import rows
 
+from app.audit import TrafficLog
 from app.forecast import (
     FORECAST_DAYS,
     OPEN_METEO_URL,
@@ -31,16 +33,19 @@ LAT, LON = 37.8043, -122.4658
 CURRENT_HOUR = "14:00"
 FIRST_SLOT_AFTER_NOW = "14:00"
 
+NO_LOG = TrafficLog(None)
 
-def _run(client_handler, lat=LAT, lon=LON, hours=6):
+
+def _run(client_handler, lat=LAT, lon=LON, hours=6, log=NO_LOG):
     """Drive fetch_forecast against a mock transport and return the Forecast."""
 
     async def go():
         transport = httpx.MockTransport(client_handler)
         async with httpx.AsyncClient(transport=transport) as client:
-            return await fetch_forecast(client, lat, lon, hours)
+            return await fetch_forecast(client, lat, lon, hours, log)
 
     return asyncio.run(go())
+
 
 
 def _ok(request):
@@ -213,3 +218,47 @@ def test_every_failure_is_the_same_exception_type():
     for handler in handlers:
         with pytest.raises(ForecastUnavailable):
             _run(handler)
+
+
+# --- external call logging --------------------------------------------
+
+def test_a_successful_call_is_logged(tmp_path):
+    db = tmp_path / "traffic.db"
+    _run(_ok, log=TrafficLog(db))
+
+    [call] = rows(db, "SELECT * FROM external_api_calls")
+    assert (call["provider"], call["purpose"]) == ("open-meteo", "forecast")
+    assert call["status"] == "ok"
+    assert call["http_status"] == 200
+    assert (call["lat"], call["lon"]) == (LAT, LON)
+    assert call["error"] is None
+    assert call["duration_ms"] >= 0
+
+
+def _timeout(request):
+    raise httpx.ReadTimeout("too slow", request=request)
+
+
+def _unreachable(request):
+    raise httpx.ConnectError("no route to host", request=request)
+
+
+@pytest.mark.parametrize(
+    "handler, http_status, error",
+    [
+        pytest.param(_timeout, None, "timeout", id="timeout"),
+        pytest.param(lambda request: httpx.Response(429, json={}), 429, "rate_limited", id="rate-limited"),
+        pytest.param(lambda request: httpx.Response(500, json={}), 500, "http_error", id="non-2xx"),
+        pytest.param(_unreachable, None, "transport_error", id="transport-error"),
+        pytest.param(
+            lambda request: httpx.Response(200, text="not json"), 200, "unparseable_response", id="unparseable"
+        ),
+    ],
+)
+def test_a_failed_call_is_logged(tmp_path, handler, http_status, error):
+    db = tmp_path / "traffic.db"
+    with pytest.raises(ForecastUnavailable):
+        _run(handler, log=TrafficLog(db))
+
+    [call] = rows(db, "SELECT * FROM external_api_calls")
+    assert (call["status"], call["http_status"], call["error"]) == ("error", http_status, error)

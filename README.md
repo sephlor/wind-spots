@@ -12,8 +12,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. `Spot` and `Region` validate their fields on construction; `Spot.from_dict()` is the strict reader for data rows. |
 | `app/gazetteer.py` | `load_spots()` reads every `data/*.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes them into name/alias dicts plus a flat tuple for fuzzy matching. |
 | `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. |
-| `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
-| `app/audit.py` | The traffic log includes every tool call and each spot. Misses are the point. |
+| `app/forecast.py` | One Open-Meteo call, one exception type, each call written to the traffic log. Knows nothing about spot names. |
+| `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, nothing else. |
 | `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
 
@@ -46,8 +46,8 @@ Tests run on the host, not in the container:
 | `tests/test_resolver.py` | Resolver behaviour on a small fixed corpus: layers, scoring, bias, JSON round-trips, resolution/forecast separation. |
 | `tests/test_gazetteer.py` | `normalize()` and the name/alias indexes on a small fixed corpus; loading and validating spot rows. |
 | `tests/test_gazetteer_data.py` | Checks over the real data: every row loads, the data policy (see [Spot data](#spot-data)), and through the resolver, every name and alias is reachable and bias never removes a candidate. `-k "not resolver"` runs only the fast row checks. |
-| `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture. |
-| `tests/test_traffic_log.py` | The traffic log tables and summary view, and what a tool call writes. |
+| `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture, and the rows each call logs. |
+| `tests/test_traffic_log.py` | The traffic log tables and summary view, what a tool call writes, and how external calls link to it. |
 
 `conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
 test run never writes to the traffic log.
@@ -123,12 +123,26 @@ invisible unless something writes it down.
 | `get_wind_forecast_schemas` | tool schema version | the tool's published input/output schema (titles and descriptions stripped), its hash, and when it was first seen |
 | `get_wind_forecast_spots` | requested spot | query, how it was sent (`input_form`), caller `query_lat`/`query_lon`, `resolution_outcome` (`resolved`, `caller_coords`, `unresolved`, `over_limit`), matched spot, match type, score, tier, distance, `forecast_status` (`ok`, `failed`, `skipped`) and the `error` returned for that spot |
 | `get_wind_forecast_calls_summary` (view) | call | `hours` and `near` pulled from the request, spot/located/forecast counts, and `status` (`ok`, `partial`, `failed`, `exception`) |
+| `external_api_calls` | outbound call to a third-party API | `call_id` (the `get_wind_forecast_calls` row that made it, NULL outside a tool call), `provider`/`purpose` (e.g. `open-meteo`/`forecast`), `duration_ms`, `status` (`ok`, `error`), `http_status`, `lat`/`lon` or `query`, and `error` |
 
 Logging is through a decorator on the tool (`TrafficLog.logs_calls` in
 `app/audit.py`). A call and its spots are written in one transaction when the
 call finishes. Spot rows are read off the request and response, so a call that
 raises gets its call row (with the exception) but no spot rows. Calls the SDK
 rejects before the tool runs, such as malformed arguments, are not logged.
+
+`external_api_calls` tracks load on providers we don't control. Whichever
+module makes the request calls `TrafficLog.logged_external_call` around it
+(`app/forecast.py` does this for every Open-Meteo call); a future geocoder logs
+the same way under its own `provider`/`purpose`. Calls made during a tool call
+are collected and written in the same transaction as that call, so they carry
+its `call_id` even if the tool raises. External cost per tool call:
+
+```sql
+select c.id, c.ts, count(e.id) as external_calls, sum(e.duration_ms) as external_ms
+from get_wind_forecast_calls c left join external_api_calls e on e.call_id = c.id
+group by c.id order by c.id desc limit 20;
+```
 
 The response is typed (`ForecastResponse` in `app/server.py`), so the tool
 publishes an output schema. The first call logged with a new input or output
