@@ -44,10 +44,14 @@
 {"utterance": "Point Richmond", "gold_spot_ids": [], "match": "near", "bias": {"lat": 37.8, "lon": -122.3}, "expect_near": {"lat": 37.90965, "lon": -122.39053, "within_km": 25}, "notes": "Real place with no spot in data/. Asked from the Bay Area it should come back as Point Richmond, CA, not the Wisconsin one a geocoder lists first. Fails until a geocoder exists."}
 {"utterance": "Lagoa do Cauipe Cumbuco", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -3.58894, "lon": -38.78002}, "notes": "Lagoa do Cauípe Cumbuco, the query drops the accent. Community spot, Brazil."}
 {"utterance": "prea", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -2.81, "lon": -40.4}, "notes": "Prea, lowercase query. Windchaser spot, Ceará, Brazil."}
+{"utterance": "Mustang Island", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 27.83, "lon": -97.13}, "notes": "Real Gulf-coast kiting spot near Bird Island Basin/Corpus Christi; not itself curated."}
+{"utterance": "Ocracoke Island", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": 35.115, "lon": -75.9835}, "notes": "Outer Banks island near Cape Hatteras; not the curated spot itself."}
 {"utterance": "Long Beach", "gold_spot_ids": ["spot_01M0ZQJKSY9XQ2944SWCKNMCS6"], "match": "top", "layer": "exact", "bias": {"lat": 13.1, "lon": -59.5}, "notes": "homonym asked from Barbados: the Barbados one should lead"}
 {"utterance": "Long Beach", "gold_spot_ids": ["spot_01M0ZQJKSYHCV4N0SERWQPD1T9"], "match": "top", "layer": "exact", "bias": {"lat": 49.1, "lon": -125.7}, "notes": "homonym asked from Vancouver Island: the BC one should lead"}
 {"utterance": "Lake Merritt", "gold_spot_ids": [], "match": "none", "bias": {"lat": 37.8, "lon": -122.3}, "notes": "urban lake in Oakland, not a wind spot; expect nothing"}
 {"utterance": "Crater Lake", "gold_spot_ids": [], "match": "none", "notes": "lake in Oregon, not a wind spot; expect nothing"}
+{"utterance": "Haleakalā", "gold_spot_ids": [], "match": "none", "notes": "volcano on Maui, not water; must not match Kanaha Beach; expect nothing"}
+{"utterance": "Robben Island", "gold_spot_ids": [], "match": "none", "bias": {"lat": -33.9249, "lon": 18.4241}, "notes": "island near Cape Town, not a wind/kite spot; expect nothing"}
 {"utterance": "crissy", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "alias", "bias": {"lat": -33.9, "lon": 151.2}, "no_extras": true, "notes": "alias asked from Sydney: a far-away bias must not demote the only match"}
 {"utterance": "racetrak", "gold_spot_ids": ["spot_01KYNZEV3KQ06X74C12HNCWVK5"], "match": "top", "layer": "fuzzy", "bias": {"lat": 37.8, "lon": -122.3}, "no_extras": true, "notes": "typo asked from the Bay Area: the local fuzzy match should lead"}
 {"utterance": "Ilha du Mel", "gold_spot_ids": [], "match": "near", "expect_near": {"lat": -25.5414, "lon": -48.2928}, "notes": "Ilha do Mel, do/du typo. Windchaser spot, Brazil."}
@@ -62,3 +66,39 @@
 {"utterance": "pre", "gold_spot_ids": [], "match": "none", "notes": "three-letter fragment of 'prea'; too short to tell from a coincidence"}
 {"utterance": "coyot", "gold_spot_ids": ["spot_01M0B6SKWKQH03ZTQHV9JQV3S8"], "match": "top", "layer": "fuzzy", "no_extras": true, "notes": "five-letter truncation: short, but still long enough to fuzzy match"}
 {"utterance": "diani", "gold_spot_ids": ["spot_01M0ETMR8G7WQ86VH4J264R5Z3"], "match": "top", "layer": "fuzzy", "no_extras": true, "notes": "five-letter truncation: short, but still long enough to fuzzy match"}
+{"utterance": "hood", "gold_spot_ids": ["spot_01M2VCQDP11BA97PANGF13PDB9"], "match": "top", "layer": "fuzzy", "notes": "top US kitesurfing spot: town name resolves to the Event Site"}
+{"utterance": "Columbia River Gorge", "gold_spot_ids": ["spot_01M2VCQDP11BA97PANGF13PDB9"], "match": "top", "layer": "alias", "notes": "region name for the Gorge"}
+{"utterance": "South Padre Island", "gold_spot_ids": ["spot_01M2VCQDP1MFRBG5S0QSCT8PQV"], "match": "top", "layer": "exact", "notes": "top US kitesurfing spot"}
+{"utterance": "spi", "gold_spot_ids": ["spot_01M2VCQDP1MFRBG5S0QSCT8PQV"], "match": "top", "layer": "alias", "notes": "local abbreviation"}
+{"utterance": "Kanaha Beach", "gold_spot_ids": ["spot_01M2VCQDP1XSYYN75BZY8Z9ZAK"], "match": "top", "layer": "exact", "notes": "top US kitesurfing spot; Maui's main kite beach"}
+{"utterance": "Maui", "gold_spot_ids": ["spot_01M2VCQDP1XSYYN75BZY8Z9ZAK"], "match": "top", "layer": "alias", "notes": "island name resolves to its main kite beach"}
+{"utterance": "Crandon Park", "gold_spot_ids": ["spot_01M2VCQDP1ZZEQYH6J1S60258P"], "match": "top", "layer": "exact", "notes": "top US kitesurfing spot; Miami"}
+{"utterance": "Miami", "gold_spot_ids": ["spot_01M2VCQDP1ZZEQYH6J1S60258P"], "match": "top", "layer": "alias", "notes": "city name resolves to Crandon Park"}
+{"utterance": "Corpus Christi", "gold_spot_ids": ["spot_01M2VCQDP1QCSKJRY038XGZWSG"], "match": "top", "layer": "alias", "notes": "top US kitesurfing spot: city name resolves to Bird Island Basin"}
+{"utterance": "Bird Island Basin", "gold_spot_ids": ["spot_01M2VCQDP1QCSKJRY038XGZWSG"], "match": "top", "layer": "exact", "notes": "canonical name"}
+{"utterance": "Key West", "gold_spot_ids": ["spot_01M0ETMR8KHHDF0TMXHWFCD1JV"], "match": "top", "layer": "alias", "notes": "top US kitesurfing spot: city name resolves to Smathers Beach"}
+{"utterance": "Smathers Beach", "gold_spot_ids": ["spot_01M0ETMR8KHHDF0TMXHWFCD1JV"], "match": "top", "layer": "exact", "notes": "canonical name"}
+{"utterance": "sf", "gold_spot_ids": ["spot_01KYNZEV3KAV8XM7X1BEY2YJSZ"], "match": "top", "layer": "alias", "notes": "common abbreviation"}
+{"utterance": "Cape Hatteras", "gold_spot_ids": ["spot_01M0ZQJKTKRMSPR9BRRBFZJ5T9"], "match": "top", "layer": "exact", "notes": "top US kitesurfing spot"}
+{"utterance": "hatteras", "gold_spot_ids": ["spot_01M0ZQJKTKRMSPR9BRRBFZJ5T9"], "match": "top", "layer": "alias", "notes": "drops 'cape'"}
+{"utterance": "Sandy Hook", "gold_spot_ids": ["spot_01M0ZQJKTKHCPFAK7J571AJXCR"], "match": "top", "layer": "exact", "notes": "top US kitesurfing spot"}
+{"utterance": "Sandy Hook NJ", "gold_spot_ids": ["spot_01M0ZQJKTKHCPFAK7J571AJXCR"], "match": "top", "layer": "alias", "notes": "with the state"}
+{"utterance": "Tarifa", "gold_spot_ids": ["spot_01M2VCQDP1K351V84B70G7EKW3"], "match": "top", "layer": "alias", "notes": "top world kitesurfing spot: town name resolves to Valdevaqueros"}
+{"utterance": "Valdevaqueros", "gold_spot_ids": ["spot_01M2VCQDP1K351V84B70G7EKW3"], "match": "top", "layer": "alias", "notes": "the main Tarifa kite beach"}
+{"utterance": "Cabarete", "gold_spot_ids": ["spot_01M2VCQDP1P8XGBK0GWBA1GBGH"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot; once wrongly an alias of Mahahual"}
+{"utterance": "Cape Town", "gold_spot_ids": ["spot_01M2VCQDP1JG31NBT6M6408CQ1"], "match": "top", "layer": "alias", "notes": "top world kitesurfing spot: city name resolves to Big Bay"}
+{"utterance": "Big Bay", "gold_spot_ids": ["spot_01M2VCQDP1JG31NBT6M6408CQ1"], "match": "top", "layer": "alias", "notes": "the Cape Town kite beach"}
+{"utterance": "Le Morne", "gold_spot_ids": ["spot_01M0ZQJKTCQCJEW20GN2V01SYQ"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "One Eye", "gold_spot_ids": ["spot_01M0ZQJKTCQCJEW20GN2V01SYQ"], "match": "top", "layer": "alias", "notes": "the wave break at Le Morne"}
+{"utterance": "Cumbuco", "gold_spot_ids": ["spot_01M2VCQDP13ZW8S3B4ZBYHFV70"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "Jericoacoara", "gold_spot_ids": ["spot_01M2VCQDP1HA1GWMEA3AF48Z3B"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "Jeri", "gold_spot_ids": ["spot_01M2VCQDP1HA1GWMEA3AF48Z3B"], "match": "top", "layer": "alias", "notes": "common short form"}
+{"utterance": "Dakhla", "gold_spot_ids": ["spot_01M2VCQDP1GK5V1Z6BJQMYJPMM"], "match": "top", "layer": "alias", "notes": "top world kitesurfing spot: town name resolves to the lagoon"}
+{"utterance": "Dakhla Lagoon", "gold_spot_ids": ["spot_01M2VCQDP1GK5V1Z6BJQMYJPMM"], "match": "top", "layer": "exact", "notes": "canonical name"}
+{"utterance": "Kalpitiya", "gold_spot_ids": ["spot_01M0ZQJKT9E9XX7DY314CBGQK1"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "Lo Stagnone", "gold_spot_ids": ["spot_01M2VCQDP1J37K6T0RKVFDJS9Q"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "Stagnone", "gold_spot_ids": ["spot_01M2VCQDP1J37K6T0RKVFDJS9Q"], "match": "top", "layer": "alias", "notes": "drops the article"}
+{"utterance": "Boracay", "gold_spot_ids": ["spot_01M0ZQJKTE1K0J3330SW8HPWFJ"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "Bulabog Beach", "gold_spot_ids": ["spot_01M0ZQJKTE1K0J3330SW8HPWFJ"], "match": "top", "layer": "alias", "notes": "Boracay's kite beach"}
+{"utterance": "Mui Ne", "gold_spot_ids": ["spot_01M0ZQJKTPMXRSQMBHPASD0YV3"], "match": "top", "layer": "exact", "notes": "top world kitesurfing spot"}
+{"utterance": "Muine", "gold_spot_ids": ["spot_01M0ZQJKTPMXRSQMBHPASD0YV3"], "match": "top", "layer": "alias", "notes": "joined spelling"}

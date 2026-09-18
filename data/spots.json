@@ -9,7 +9,10 @@
       "crissy",
       "crissy fields",
       "golden gate bridge",
-      "crissy field / golden gate bridge"
+      "crissy field / golden gate bridge",
+      "san francisco",
+      "sf",
+      "san francisco california"
     ],
     "region": {
       "country": "US",
@@ -493,5 +496,292 @@
       "lon_raw": "-40.40000000",
       "region_source": "timezone"
     }
+  },
+  {
+    "id": "spot_01M2VCQDP11BA97PANGF13PDB9",
+    "name": "Hood River (Event Site)",
+    "lat": 45.715,
+    "lon": -121.4995,
+    "slug": "hood-river-event-site",
+    "aliases": [
+      "hood river",
+      "event site",
+      "hood river event site",
+      "columbia gorge",
+      "columbia river gorge"
+    ],
+    "region": {
+      "country": "US",
+      "state": "OR",
+      "area": "Columbia River Gorge"
+    },
+    "category": [
+      "kite",
+      "windsurf",
+      "wing"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1MFRBG5S0QSCT8PQV",
+    "name": "South Padre Island",
+    "lat": 26.1035,
+    "lon": -97.1685,
+    "slug": "south-padre-island",
+    "aliases": [
+      "south padre",
+      "spi",
+      "laguna madre",
+      "south padre island texas"
+    ],
+    "region": {
+      "country": "US",
+      "state": "TX",
+      "area": "South Padre Island"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1XSYYN75BZY8Z9ZAK",
+    "name": "Kanaha Beach",
+    "lat": 20.9,
+    "lon": -156.437,
+    "slug": "kanaha-beach",
+    "aliases": [
+      "kanaha",
+      "kanaha beach park",
+      "kanaha kite beach",
+      "maui",
+      "maui hawaii"
+    ],
+    "region": {
+      "country": "US",
+      "state": "HI",
+      "area": "Maui"
+    },
+    "category": [
+      "kite",
+      "windsurf",
+      "wing"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1ZZEQYH6J1S60258P",
+    "name": "Crandon Park",
+    "lat": 25.701,
+    "lon": -80.156,
+    "slug": "crandon-park",
+    "aliases": [
+      "crandon",
+      "crandon beach",
+      "crandon park beach",
+      "key biscayne",
+      "miami",
+      "miami florida"
+    ],
+    "region": {
+      "country": "US",
+      "state": "FL",
+      "area": "Key Biscayne"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1QCSKJRY038XGZWSG",
+    "name": "Bird Island Basin",
+    "lat": 27.4293,
+    "lon": -97.3103,
+    "slug": "bird-island-basin",
+    "aliases": [
+      "corpus christi",
+      "corpus",
+      "corpus christi texas",
+      "padre island national seashore"
+    ],
+    "region": {
+      "country": "US",
+      "state": "TX",
+      "area": "Corpus Christi"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1K351V84B70G7EKW3",
+    "name": "Tarifa (Valdevaqueros)",
+    "lat": 36.073,
+    "lon": -5.683,
+    "slug": "tarifa-valdevaqueros",
+    "aliases": [
+      "tarifa",
+      "tarifa spain",
+      "valdevaqueros",
+      "playa de valdevaqueros",
+      "los lances",
+      "playa de los lances"
+    ],
+    "region": {
+      "country": "ES",
+      "state": null,
+      "area": "Tarifa"
+    },
+    "category": [
+      "kite",
+      "windsurf",
+      "wing"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1P8XGBK0GWBA1GBGH",
+    "name": "Cabarete",
+    "lat": 19.76,
+    "lon": -70.41,
+    "slug": "cabarete",
+    "aliases": [
+      "cabarete beach",
+      "cabarete dominican republic",
+      "cabarete dr",
+      "kite beach cabarete"
+    ],
+    "region": {
+      "country": "DO",
+      "state": null,
+      "area": "Puerto Plata"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1JG31NBT6M6408CQ1",
+    "name": "Big Bay (Blouberg)",
+    "lat": -33.799,
+    "lon": 18.46,
+    "slug": "big-bay-blouberg",
+    "aliases": [
+      "cape town",
+      "cape town south africa",
+      "big bay",
+      "blouberg",
+      "blouberg beach"
+    ],
+    "region": {
+      "country": "ZA",
+      "state": null,
+      "area": "Cape Town"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP13ZW8S3B4ZBYHFV70",
+    "name": "Cumbuco",
+    "lat": -3.625,
+    "lon": -38.728,
+    "slug": "cumbuco",
+    "aliases": [
+      "cumbuco beach",
+      "praia do cumbuco",
+      "cumbuco brazil"
+    ],
+    "region": {
+      "country": "BR",
+      "state": null,
+      "area": "Caucaia"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1HA1GWMEA3AF48Z3B",
+    "name": "Jericoacoara",
+    "lat": -2.793,
+    "lon": -40.514,
+    "slug": "jericoacoara",
+    "aliases": [
+      "jeri",
+      "jericoacoara brazil",
+      "praia de jericoacoara",
+      "jijoca de jericoacoara"
+    ],
+    "region": {
+      "country": "BR",
+      "state": null,
+      "area": "Jijoca de Jericoacoara"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1GK5V1Z6BJQMYJPMM",
+    "name": "Dakhla Lagoon",
+    "lat": 23.77,
+    "lon": -15.83,
+    "slug": "dakhla-lagoon",
+    "aliases": [
+      "dakhla",
+      "dakhla morocco",
+      "dakhla lagoon morocco"
+    ],
+    "region": {
+      "country": "EH",
+      "state": null,
+      "area": "Dakhla"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
+  },
+  {
+    "id": "spot_01M2VCQDP1J37K6T0RKVFDJS9Q",
+    "name": "Lo Stagnone",
+    "lat": 37.865,
+    "lon": 12.465,
+    "slug": "lo-stagnone",
+    "aliases": [
+      "stagnone",
+      "stagnone lagoon",
+      "lo stagnone sicily",
+      "marsala"
+    ],
+    "region": {
+      "country": "IT",
+      "state": null,
+      "area": "Marsala"
+    },
+    "category": [
+      "kite"
+    ],
+    "tier": "curated",
+    "source_refs": []
   }
 ]

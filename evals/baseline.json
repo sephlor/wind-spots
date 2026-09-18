@@ -1,44 +1,44 @@
 {
-  "passed": 61,
-  "total": 64,
+  "passed": 100,
+  "total": 104,
   "matches": {
     "all": [
       3,
       4
     ],
     "near": [
-      12,
-      14
+      13,
+      16
     ],
     "none": [
-      13,
-      13
+      15,
+      15
     ],
     "top": [
-      33,
-      33
+      69,
+      69
     ]
   },
   "layers": {
     "alias": [
-      11,
-      11
+      30,
+      30
     ],
     "exact": [
-      9,
-      9
+      25,
+      25
     ],
     "fuzzy": [
-      13,
-      13
+      14,
+      14
     ]
   },
   "retrieval_recall": [
-    41,
-    43
+    77,
+    79
   ],
-  "extra_candidate_rows": 5,
-  "gold_rows": 37,
+  "extra_candidate_rows": 15,
+  "gold_rows": 73,
   "rows": {
     "Crissy Field": "pass",
     "Sherman Island": "pass",
@@ -86,10 +86,14 @@
     "Point Richmond @ 37.8,-122.3": "fail",
     "Lagoa do Cauipe Cumbuco": "pass",
     "prea": "pass",
+    "Mustang Island": "fail",
+    "Ocracoke Island": "pass",
     "Long Beach @ 13.1,-59.5": "pass",
     "Long Beach @ 49.1,-125.7": "pass",
     "Lake Merritt @ 37.8,-122.3": "pass",
     "Crater Lake": "pass",
+    "Haleakalā": "pass",
+    "Robben Island @ -33.9249,18.4241": "pass",
     "crissy @ -33.9,151.2": "pass",
     "racetrak @ 37.8,-122.3": "pass",
     "Ilha du Mel": "pass",
@@ -103,6 +107,42 @@
     "gar": "pass",
     "pre": "pass",
     "coyot": "pass",
-    "diani": "pass"
+    "diani": "pass",
+    "hood": "pass",
+    "Columbia River Gorge": "pass",
+    "South Padre Island": "pass",
+    "spi": "pass",
+    "Kanaha Beach": "pass",
+    "Maui": "pass",
+    "Crandon Park": "pass",
+    "Miami": "pass",
+    "Corpus Christi": "pass",
+    "Bird Island Basin": "pass",
+    "Key West": "pass",
+    "Smathers Beach": "pass",
+    "sf": "pass",
+    "Cape Hatteras": "pass",
+    "hatteras": "pass",
+    "Sandy Hook": "pass",
+    "Sandy Hook NJ": "pass",
+    "Tarifa": "pass",
+    "Valdevaqueros": "pass",
+    "Cabarete": "pass",
+    "Cape Town": "pass",
+    "Big Bay": "pass",
+    "Le Morne": "pass",
+    "One Eye": "pass",
+    "Cumbuco": "pass",
+    "Jericoacoara": "pass",
+    "Jeri": "pass",
+    "Dakhla": "pass",
+    "Dakhla Lagoon": "pass",
+    "Kalpitiya": "pass",
+    "Lo Stagnone": "pass",
+    "Stagnone": "pass",
+    "Boracay": "pass",
+    "Bulabog Beach": "pass",
+    "Mui Ne": "pass",
+    "Muine": "pass"
   }
 }
