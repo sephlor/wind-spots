@@ -2,14 +2,22 @@
 Get wind forecasts for lat/long from Open-Meteo.
 """
 
+import os
+
 import httpx
 
 from app.audit import TrafficLog
 from app.models import response_dataclass
+from app.ratelimit import BudgetExhausted, DailyBudget
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
 TIMEOUT_SECONDS = 10.0
+
+# Open-Meteo's free tier allows 10,000 calls a day; being blocked breaks the
+# service for everyone, so stop well short of it.
+DAILY_CALL_BUDGET = int(os.environ.get("OPEN_METEO_DAILY_BUDGET", "6000"))
+_BUDGET = DailyBudget(DAILY_CALL_BUDGET, name="Open-Meteo forecasts")
 
 FORECAST_DAYS = 2
 
@@ -83,10 +91,19 @@ async def _fetch_payload(
     ) as call:
         # TODO: share this httpx-error-to-code mapping when a second provider lands.
         try:
-            response = await client.get(OPEN_METEO_URL, params=params, timeout=TIMEOUT_SECONDS)
+            async with _BUDGET:
+                response = await client.get(
+                    OPEN_METEO_URL, params=params, timeout=TIMEOUT_SECONDS
+                )
             response.raise_for_status()
             call.http_status = response.status_code
             return response.json()
+        except BudgetExhausted as exc:
+            call.error = "budget_exhausted"
+            raise ForecastUnavailable(
+                "This server has used its daily Open-Meteo allowance; "
+                "forecasts resume at 00:00 UTC."
+            ) from exc
         except httpx.TimeoutException as exc:
             call.error = "timeout"
             raise ForecastUnavailable("Open-Meteo timed out.") from exc
