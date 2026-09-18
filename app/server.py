@@ -20,6 +20,8 @@ from pydantic import Field
 from app.audit import TrafficLog
 from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast
 from app.gazetteer import Gazetteer, load_spots
+from app.geocode import ATTRIBUTION as GEOCODE_ATTRIBUTION
+from app.geocode import OpenMeteoGeocoder
 from app.models import Candidate, GeoBias, Tier, response_dataclass
 from app.resolver import Resolver, needs_confirmation
 from app.demo import DemoPage
@@ -36,7 +38,7 @@ MAX_SUGGESTIONS = 3
 
 TRAFFIC_LOG = TrafficLog.from_env()
 
-RESOLVER = Resolver(Gazetteer(load_spots()))
+RESOLVER = Resolver(Gazetteer(load_spots()), geocoder=OpenMeteoGeocoder(TRAFFIC_LOG))
 
 # Normalize the path
 _configured_path = os.environ.get("MCP_PATH", "").strip().strip("/")
@@ -174,9 +176,13 @@ async def _locate(
 ) -> tuple[SpotResult | None, SpotResult | None]:
     """Coordinates for one spot: `(location, None)` or `(None, error)`.
 
-    Resolution is local with no network call.
+    Resolution is local unless the name is unknown, the caller gave a `near`
+    hint and no coordinates of their own: then the geocoder is asked once.
     """
-    candidates = await RESOLVER.resolve(query.name, bias=bias, limit=MAX_SUGGESTIONS)
+    has_coordinates = query.lat is not None and query.lon is not None
+    candidates = await RESOLVER.resolve(
+        query.name, bias=bias, limit=MAX_SUGGESTIONS, allow_geocode=not has_coordinates
+    )
     best = candidates[0] if candidates else None
 
     if best is not None and not needs_confirmation(best):
@@ -190,11 +196,17 @@ async def _locate(
             score=best.score,
             tier=best.spot.tier.value,
             distance_km=best.distance_km,
+            note=(
+                "Geocoded: these coordinates are the named place's map "
+                "position, not a verified launch. Pass that on to the user."
+                if best.spot.tier is Tier.GEOCODED
+                else None
+            ),
         ), None
 
     # The caller's coordinates settle a weak match: they were sent for a name
     # this server couldn't place with confidence.
-    if query.lat is not None and query.lon is not None:
+    if has_coordinates:
         return SpotResult(
             spot=query.name,
             lat=query.lat,
@@ -325,6 +337,11 @@ async def get_wind_forecast(
     out and never overrides a match on a known spot. Left out, this tool has no
     way to tell a local question from a famous namesake.
 
+    It also lets this tool look up a name it has no record of: a town or
+    landmark near `near` is found on a map and comes back with tier "geocoded"
+    and a note. That is the place's map position, not a launch, so say so. A name
+    that is not near `near` is not looked up at all, and comes back unresolved.
+
     Pass EVERY spot the user wants in a SINGLE call, as a list -- even if it is
     only one spot (e.g. ["Crissy Field"]). They are fetched concurrently. Do not
     call this tool once per spot. At most 25 spots per call; anything beyond that
@@ -369,7 +386,11 @@ async def get_wind_forecast(
         for (index, _), result in zip(pending, fetched):
             slots[index] = result
 
-    return ForecastResponse(forecasts=slots, attribution=ATTRIBUTION)
+    attribution = ATTRIBUTION
+    if any(s.tier == Tier.GEOCODED.value for s in slots):
+        attribution = f"{attribution} {GEOCODE_ATTRIBUTION}"
+
+    return ForecastResponse(forecasts=slots, attribution=attribution)
 
 
 # The demo page is served by this process; it needs no extra container or proxy rule.

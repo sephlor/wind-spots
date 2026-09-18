@@ -1,7 +1,8 @@
 """
 Free text to ranked spot candidates.
 
-Three layers: exact > alias > fuzzy.
+Four layers: exact > alias > fuzzy > geocoded. The geocoder runs only when the
+first three found nothing, and only with a bias to check its answer against.
 """
 
 import math
@@ -9,10 +10,22 @@ import math
 from rapidfuzz import fuzz, process
 
 from app.gazetteer import Gazetteer, normalize
-from app.models import Candidate, GeoBias, MatchType, Spot
+from app.geocode import Geocoder
+from app.models import Candidate, GeoBias, MatchType, Spot, Tier
 
 EXACT_SCORE = 1.0
 ALIAS_SCORE = 0.95
+
+# Below every curated layer. Nothing compares it to a threshold: the geocoder
+# only answers when there is nothing else, so this is just a label of how far to
+# trust it.
+GEOCODE_SCORE = 0.4
+
+# How far from the caller's stated location a geocoded place can be and still be
+# the one they meant. Generous, because a spot two hours up the coast is a
+# normal weekend, while the homonym it is guarding against is in another state.
+# Callers who know better pass `GeoBias.radius_km`.
+DEFAULT_BIAS_RADIUS_KM = 250.0
 
 # WRatio scores any two strings that share a single word 85.5 (its token-set
 # branch, scaled). Keep the cutoff above that, so one shared word such as "cove"
@@ -78,22 +91,26 @@ def needs_confirmation(best: Candidate) -> bool:
 
 class Resolver:
     """
-    Resolve free text against an injected gazetteer.
-
-    TODO: add a geocoder as a fallback.
+    Resolve free text against an injected gazetteer, and a geocoder as the last
+    resort.
     """
 
-    def __init__(self, gazetteer: Gazetteer) -> None:
+    def __init__(self, gazetteer: Gazetteer, geocoder: Geocoder | None = None) -> None:
         self._gazetteer = gazetteer
+        self._geocoder = geocoder
 
     async def resolve(
         self,
         query: str,
         bias: GeoBias | None = None,
         limit: int | None = DEFAULT_LIMIT,
+        allow_geocode: bool = True,
     ) -> list[Candidate]:
         """
         Resolve free text to ranked candidates. A miss is an empty list.
+
+        `allow_geocode=False` keeps the call local, for a caller that already has
+        coordinates and only wants to know whether this is a spot we know.
         """
         normalized = normalize(query)
         if not normalized:
@@ -136,7 +153,64 @@ class Resolver:
                 )
             )
 
+        # Last resort, not a supplement: a curated hit has launch-accurate
+        # coordinates, and a geocoder can only make those worse (it points at
+        # the town centre). It also keeps the common path off the network.
+        if not candidates and allow_geocode and bias is not None:
+            found = await self._geocode(query.strip(), normalized, bias)
+            if found is not None:
+                candidates.append(found)
+
         return _rank(candidates)[:limit]
+
+    async def _geocode(
+        self, query: str, normalized: str, bias: GeoBias
+    ) -> Candidate | None:
+        """
+        The nearest place the geocoder knows by this name, if it is near the
+        caller.
+
+        Only ever with a bias. A name that reaches here is one we've never heard
+        of, and a geocoder's answer to it can't be told from a namesake on
+        another continent ("the moon" is a town in Alabama) without knowing
+        where the caller is. So a hit outside the bias radius is dropped rather
+        than offered: the caller gets "couldn't resolve" and can supply
+        coordinates, instead of a forecast for the wrong place.
+
+        The result's name must match the query. The geocoder also lists places
+        whose names only contain it, and being a kilometre closer is not a
+        reason to answer "Point Richmond" with Cypress Point.
+        """
+        if self._geocoder is None:
+            return None
+
+        radius = bias.radius_km if bias.radius_km is not None else DEFAULT_BIAS_RADIUS_KM
+        near = [
+            (distance, result)
+            for result in await self._geocoder.geocode(query)
+            if normalize(result.name) == normalized
+            if (distance := haversine_km(bias.lat, bias.lon, result.lat, result.lon)) <= radius
+        ]
+        if not near:
+            return None
+
+        distance, result = min(near, key=lambda pair: pair[0])
+        return Candidate(
+            spot=Spot(
+                # Not a stable id: geocoder output can change under us, so this
+                # must never be stored as a reference to the place.
+                id=f"geocoded:{result.lat:.5f},{result.lon:.5f}",
+                name=f"{result.name}, {result.area}" if result.area else result.name,
+                lat=result.lat,
+                lon=result.lon,
+                category=(),
+                tier=Tier.GEOCODED,
+            ),
+            score=GEOCODE_SCORE,
+            match_type=MatchType.GEOCODED,
+            source="geocode.open-meteo",
+            distance_km=distance,
+        )
 
     def _fuzzy(self, normalized: str) -> list[tuple[Spot, float]]:
         """

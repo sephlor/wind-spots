@@ -1,5 +1,5 @@
 {
-  "passed": 102,
+  "passed": 105,
   "total": 108,
   "matches": {
     "all": [
@@ -7,7 +7,7 @@
       4
     ],
     "near": [
-      13,
+      16,
       18
     ],
     "none": [
@@ -83,7 +83,7 @@
     "Paros Kite Beach": "pass",
     "Plage de Kérhillio": "pass",
     "Keller Cove @ 37.8,-122.3": "fail",
-    "Point Richmond @ 37.8,-122.3": "fail",
+    "Point Richmond @ 37.8,-122.3": "pass",
     "Lagoa do Cauipe Cumbuco": "pass",
     "prea": "pass",
     "Mustang Island": "fail",
@@ -144,8 +144,8 @@
     "Bulabog Beach": "pass",
     "Mui Ne": "pass",
     "Muine": "pass",
-    "Point Richmond @ 44.3,-89.2": "fail",
-    "Sausalito @ 37.8,-122.3": "fail",
+    "Point Richmond @ 44.3,-89.2": "pass",
+    "Sausalito @ 37.8,-122.3": "pass",
     "Sausalito": "pass",
     "Mount Diablo @ 37.8,-122.3": "pass"
   }

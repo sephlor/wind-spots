@@ -13,6 +13,8 @@ from mcp.types import Implementation
 import app.server as server
 from app.audit import SpotRecord, TrafficLog, schema_fingerprint
 from app.forecast import CurrentConditions, Forecast, ForecastUnavailable
+from app.gazetteer import Gazetteer, load_spots
+from app.resolver import Resolver
 
 KNOWN_SPOT = "Crissy Field"
 UNKNOWN_SPOT = "xqzjv kwpq"  # matches nothing, not even fuzzy
@@ -163,6 +165,14 @@ def test_decorator_logs_a_cancelled_call(tmp_path):
 
 
 # --- Through the MCP server ------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def offline_resolver(monkeypatch):
+    # The server's resolver geocodes unknown names near a `near` hint, over the
+    # network. Nothing here is about that, and the external call rows would
+    # count it.
+    monkeypatch.setattr(server, "RESOLVER", Resolver(Gazetteer(load_spots())))
 
 
 @pytest.fixture

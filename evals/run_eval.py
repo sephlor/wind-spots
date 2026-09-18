@@ -34,16 +34,21 @@ from enum import Enum
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.audit import TrafficLog  # noqa: E402
 from app.gazetteer import Gazetteer, load_spots, normalize  # noqa: E402
+from app.geocode import OpenMeteoGeocoder  # noqa: E402
 from app.models import Candidate, GeoBias, MatchType, check_coordinates  # noqa: E402
 from app.resolver import DEFAULT_LIMIT, Resolver, haversine_km, needs_confirmation  # noqa: E402
 
 EVALS = pathlib.Path(__file__).resolve().parent
 EVAL_SET = EVALS / "eval_set.jsonl"
 BASELINE = EVALS / "baseline.json"
+GEOCODE_FIXTURES = EVALS / "geocode_fixtures.json"
 
 DEFAULT_WITHIN_KM = 25.0
 
@@ -219,6 +224,25 @@ class Result:
     passed: bool
     candidates: list[Candidate] = field(default_factory=list)
     reason: str = ""
+
+
+def make_resolver(gazetteer: Gazetteer, live_geocode: bool) -> Resolver:
+    """
+    The resolver under test. Its geocoder is the real one; by default it is
+    answered from recorded Open-Meteo responses instead of the network, so a
+    score doesn't move with the world and a run needs no connection. A name
+    with no recording is answered as "no results".
+    """
+    if live_geocode:
+        return Resolver(gazetteer, geocoder=OpenMeteoGeocoder(TrafficLog(None)))
+
+    recorded = json.loads(GEOCODE_FIXTURES.read_text(encoding="utf-8"))
+
+    def replay(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=recorded.get(request.url.params["name"], {}))
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(replay))
+    return Resolver(gazetteer, geocoder=OpenMeteoGeocoder(TrafficLog(None), client))
 
 
 def _shown(candidates: list[Candidate]) -> str:
@@ -495,7 +519,7 @@ def score() -> dict:
         return {"errors": errors}
     gazetteer = Gazetteer(load_spots())
     names = {spot.id: spot.name for spot in gazetteer.spots}
-    results = asyncio.run(evaluate(rows, Resolver(gazetteer), names))
+    results = asyncio.run(evaluate(rows, make_resolver(gazetteer, live_geocode=False), names))
     table = []
     for r in results:
         extra = _extras(r.row, r.candidates, names) if r.row.gold_spot_ids and r.passed else []
@@ -700,7 +724,7 @@ def serve(port: int) -> int:
     return 0
 
 
-def run_cli(update_baseline: bool) -> int:
+def run_cli(update_baseline: bool, live_geocode: bool) -> int:
     rows, errors = load_rows()
     if errors:
         print(f"\nEVAL SET ERRORS ({EVAL_SET.name}); nothing was scored")
@@ -711,7 +735,7 @@ def run_cli(update_baseline: bool) -> int:
 
     gazetteer = Gazetteer(load_spots())
     names = {spot.id: spot.name for spot in gazetteer.spots}
-    results = asyncio.run(evaluate(rows, Resolver(gazetteer), names))
+    results = asyncio.run(evaluate(rows, make_resolver(gazetteer, live_geocode), names))
     summary = summarize(results, names)
 
     report(results, summary, names)
@@ -730,6 +754,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", action="store_true", help="print the results instead of opening the web page")
     parser.add_argument("--update-baseline", action="store_true", help=f"with --cli: save this run as {BASELINE.name}")
+    parser.add_argument("--live-geocode", action="store_true", help="with --cli: geocode against Open-Meteo instead of the recorded responses (network)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="web page port (default %(default)s)")
     parser.add_argument("--score-json", action="store_true", help=argparse.SUPPRESS)  # child mode of the web page
     args = parser.parse_args()
@@ -739,8 +764,10 @@ def main() -> int:
         return 0
     if args.update_baseline and not args.cli:
         parser.error("--update-baseline needs --cli (the web page has an Update baseline button)")
+    if args.live_geocode and not args.cli:
+        parser.error("--live-geocode needs --cli")
     if args.cli:
-        return run_cli(args.update_baseline)
+        return run_cli(args.update_baseline, args.live_geocode)
     return serve(args.port)
 
 
