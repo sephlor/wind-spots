@@ -16,6 +16,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, nothing else. |
 | `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
+| `datasette/` | Stock [Datasette](https://datasette.io), read-only, for browsing the traffic log (see [Traffic log](#traffic-log)). |
+| `authgate/` | A single-admin login gate in front of Datasette. No dashboard, no database access of its own -- see [Deployment](#deployment). |
 
 Two rules keep it composable: **resolution knows nothing about weather, and
 forecast knows nothing about spot names.** Domain logic does not belong in
@@ -25,9 +27,17 @@ forecast knows nothing about spot names.** Domain logic does not belong in
 
 ```bash
 cp .env.example .env          # set PUBLIC_HOST=wind.localhost
+                               # and AUTHGATE_SECURE_COOKIES=false
+.venv/bin/pip install -r authgate/requirements.txt
+.venv/bin/python -m authgate.hash_password    # -> AUTHGATE_PASSWORD_HASH
+python3 -c "import secrets; print(secrets.token_hex(32))"  # -> AUTHGATE_SECRET_KEY
 docker compose up -d --build
 curl -i http://wind.localhost/mcp
 ```
+
+`authgate` (see [Traffic log](#traffic-log)) won't start without
+`AUTHGATE_PASSWORD_HASH` and `AUTHGATE_SECRET_KEY` set, but that never
+blocks `mcp` or Caddy — the MCP endpoint comes up regardless.
 
 A **400 "Missing session ID"** is success — a plain GET isn't a valid MCP
 handshake, but it proves the route is mounted and the Host guard passed.
@@ -38,7 +48,8 @@ at `http://wind.localhost/mcp` (transport: Streamable HTTP).
 Tests run on the host, not in the container:
 
 ```bash
-.venv/bin/pytest -q     # from the repo root; all offline
+.venv/bin/pytest -q                 # from the repo root; all offline
+.venv/bin/pytest -q authgate/tests  # the login gate, run separately
 ```
 
 | Test file | Covers |
@@ -113,9 +124,9 @@ aliases that repeat the spot's own name.
 
 ## Traffic log
 
-Every `get_wind_forecast` call writes to SQLite, misses included. A query that
-resolves to nothing is a folk name the gazetteer hasn't learned, and it is
-invisible unless something writes it down.
+Every `get_wind_forecast` call, and every outbound API call it makes, writes to
+SQLite, misses included. A query that resolves to nothing is a folk name the
+gazetteer hasn't learned, and it is invisible unless something writes it down.
 
 | Table / view | One row per | Holds |
 |---|---|---|
@@ -156,6 +167,16 @@ response class does. For a change in meaning the schema can't show, bump
 docker compose exec mcp python -c "import sqlite3; print(*sqlite3.connect('file:/var/lib/wind/traffic.db?mode=ro', uri=True).execute('select query,resolution_outcome,match_type,score,forecast_status,error from get_wind_forecast_spots'), sep='\n')"
 ```
 
+Or browse it at `https://<PUBLIC_HOST>/datasette` -- stock
+[Datasette](https://datasette.io), opened read-only, behind a single-admin
+login (`authgate/`, served at `/auth`; see [Deployment](#deployment)).
+Every table and view above appears there as it is created, and the `call_id`
+columns link a call to its spots and its external calls.
+Datasette itself has no auth of its own; `authgate` is a small Flask app
+with no database access at all, sitting entirely in front of it as a
+`forward_auth` gate in the Caddyfile. `/datasette` (no trailing slash)
+redirects to `/datasette/` -- Datasette's own routing needs the slash.
+
 Unlike everything else, **this file cannot be regenerated.** It lives on the
 `winddata` volume, never in the image, and there is currently no backup. One
 volume, one box.
@@ -164,20 +185,25 @@ volume, one box.
 
 ## Deployment
 
-Docker Compose on a VPS, with Caddy terminating TLS. The app container
-publishes no ports — the compose network is the only way in.
+Docker Compose on a VPS, with Caddy terminating TLS. None of the app
+containers publish ports — the compose network is the only way in.
 
 `.env` on the server:
 
 ```
 MCP_PATH=mcp/<generated>      # python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 PUBLIC_HOST=wind.example.com  # must match the Caddyfile site block exactly
+
+AUTHGATE_PASSWORD_HASH=<generated>   # python -m authgate.hash_password
+AUTHGATE_SECRET_KEY=<generated>      # python3 -c "import secrets; print(secrets.token_hex(32))"
+AUTHGATE_SECURE_COOKIES=true         # false only for local http://wind.localhost testing
+AUTHGATE_SESSION_HOURS=12
 ```
 
-**There is no auth.** `MCP_PATH` is enough of a credential for now, and anyone
-with the URL gets wind numbers and gazetteer coordinates and spends this box's
-Open-Meteo quota. Rotating `MCP_PATH` is the only revocation lever short of
-`docker compose down`.
+**There is no auth on the MCP endpoint itself.** `MCP_PATH` is enough of a
+credential for now, and anyone with the URL gets wind numbers and gazetteer
+coordinates and spends this box's Open-Meteo quota. Rotating `MCP_PATH` is the
+only revocation lever short of `docker compose down`.
 
 `Caddyfile` holds both site blocks — local and production. Caddy routes on the
 Host header, so each environment matches its own and nothing is swapped at
@@ -185,10 +211,42 @@ deploy time.
 
 Add `https://<PUBLIC_HOST><MCP_PATH>` as a custom connector — both values come
 from `.env` on the server. That URL is the only one it answers on; every other
-path is a 404.
+path (other than `/datasette` and `/auth`, below) is a 404.
 
 Then just ask: *"is Crissy on right now?"*, *"wind at 3rd ave and Sherman
 tomorrow morning?"* The client calls the tool on its own.
+
+### Traffic log viewer
+
+`datasette` and `authgate` are separate services from `mcp` — neither shares
+code with it, and `authgate` doesn't even share a volume with anything;
+it has no database access at all. A bug in either can't touch the MCP
+endpoint or the traffic log itself.
+
+- **`datasette`**: official `datasette` package, run with `--setting
+  base_url /datasette/` and the `winddata` volume mounted `:ro`. No auth
+  of its own.
+- **`authgate`**: a single-admin login (`werkzeug` password hash from
+  `.env`, never the plaintext; constant-time check; signed HttpOnly
+  `Secure` `SameSite=Strict` session cookie; CSRF on both POST forms;
+  5-failed-attempt lockout for 15 minutes, in-memory per address). Caddy's
+  `forward_auth` calls its `/_authcheck` endpoint before proxying
+  `/datasette/*` through; on a 401/redirect, Caddy relays that straight to
+  the browser, so an unauthenticated visitor lands on `authgate`'s own
+  login page (served at `/auth`) and is bounced back to where they started
+  once they log in.
+
+Generate the password hash once and put it in `.env` — the plaintext is
+never stored:
+
+```bash
+.venv/bin/pip install -r authgate/requirements.txt   # first time only
+.venv/bin/python -m authgate.hash_password
+```
+
+To rotate the password, generate a new hash and restart `authgate`; restart
+it with a new `AUTHGATE_SECRET_KEY` at the same time to invalidate existing
+sessions.
 
 ## Attribution
 

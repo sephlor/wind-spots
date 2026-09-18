@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+  form { display: flex; flex-direction: column; gap: 0.75rem; width: 240px; }
+  input, button { font: inherit; padding: 0.4rem; }
+  .error { color: #cf222e; }
+</style>
+</head>
+<body>
+<form method="post" action="{{ url_for('login_submit', next=request.args.get('next')) }}">
+  <h1 style="font-size:1rem;">Wind spots traffic log</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="password" name="password" placeholder="Password" autofocus required>
+  <button type="submit">Log in</button>
+</form>
+</body>
+</html>
