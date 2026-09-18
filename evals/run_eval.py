@@ -399,6 +399,57 @@ button { font: inherit; padding: .4rem .9rem; border: 1px solid #999; border-rad
 button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 .notice { background: #ddf4ff; border: 1px solid #54aeff; border-radius: 6px; padding: .5rem 1rem; margin: 1rem 0; }
+.filters { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .5rem 0; }
+.filters input { flex: 1; min-width: 14rem; }
+.filters input, .filters select { font: inherit; padding: .3rem .5rem; }
+#rows th { cursor: pointer; user-select: none; white-space: nowrap; }
+#rows th.asc::after { content: " \\25B2"; font-size: .7em; }
+#rows th.desc::after { content: " \\25BC"; font-size: .7em; }
+"""
+
+# Filters and column sorting for the all-rows table, in the browser.
+SCRIPT = """
+(function () {
+  var table = document.getElementById("rows");
+  if (!table) return;
+  var body = table.tBodies[0];
+  var rows = Array.prototype.slice.call(body.rows);
+  var ids = ["f-text", "f-match", "f-now", "f-changed"];
+  var el = {};
+  ids.forEach(function (id) { el[id] = document.getElementById(id); });
+
+  function apply() {
+    var text = el["f-text"].value.toLowerCase();
+    var shown = 0;
+    rows.forEach(function (tr) {
+      var ok = (!text || tr.textContent.toLowerCase().indexOf(text) !== -1) &&
+        (!el["f-match"].value || tr.dataset.match === el["f-match"].value) &&
+        (!el["f-now"].value || tr.dataset.now === el["f-now"].value) &&
+        (!el["f-changed"].value || tr.dataset.changed === el["f-changed"].value);
+      tr.hidden = !ok;
+      if (ok) shown++;
+    });
+    document.getElementById("f-count").textContent = shown + " of " + rows.length + " rows";
+  }
+  ids.forEach(function (id) {
+    el[id].addEventListener(id === "f-text" ? "input" : "change", apply);
+  });
+
+  var heads = table.tHead.rows[0].cells;
+  Array.prototype.forEach.call(heads, function (th, col) {
+    th.addEventListener("click", function () {
+      var dir = th.classList.contains("asc") ? -1 : 1;
+      Array.prototype.forEach.call(heads, function (h) { h.classList.remove("asc", "desc"); });
+      th.classList.add(dir === 1 ? "asc" : "desc");
+      rows.sort(function (a, b) {
+        var x = a.cells[col].textContent, y = b.cells[col].textContent;
+        return dir * x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
+      });
+      rows.forEach(function (tr) { body.appendChild(tr); });
+    });
+  });
+  apply();
+})();
 """
 
 
@@ -495,12 +546,25 @@ def _row_table(rows: list[dict], baseline: dict | None) -> str:
         detail = escape(r["detail"])
         if r["extra"]:
             detail += f'<br><span class="muted">extra: {escape(r["extra"])}</span>'
+        changed = "changed" if css else "same"
         out.append(
-            f'<tr class="{css}"><td>{escape(r["key"])}</td><td>{r["match"]}</td><td>{escape(r["gold"])}</td>'
+            f'<tr class="{css}" data-match="{r["match"]}" data-now="{r["status"]}" data-changed="{changed}">'
+            f'<td>{escape(r["key"])}</td><td>{r["match"]}</td><td>{escape(r["gold"])}</td>'
             f'<td>{_status(was)}</td><td>{_status(r["status"])}</td><td>{detail}</td></tr>'
         )
-    head = "<tr><th>row</th><th>match</th><th>gold</th><th>baseline</th><th>now</th><th>candidates / why it failed</th></tr>"
-    return f"<table>{head}{''.join(out)}</table>"
+    matches = "".join(f"<option>{m}</option>" for m in sorted({r["match"] for r in rows}))
+    controls = (
+        '<div class="filters">'
+        '<input id="f-text" type="search" placeholder="Search rows, gold spots, candidates">'
+        f'<select id="f-match"><option value="">any match</option>{matches}</select>'
+        '<select id="f-now"><option value="">pass or fail</option><option>pass</option><option>fail</option></select>'
+        '<select id="f-changed"><option value="">changed or not</option>'
+        '<option value="changed">changed vs baseline</option><option value="same">unchanged</option></select>'
+        '<span id="f-count" class="muted"></span></div>'
+    )
+    heads = ("row", "match", "gold", "baseline", "now", "candidates / why it failed")
+    head = "<tr>" + "".join(f"<th>{h}</th>" for h in heads) + "</tr>"
+    return f'{controls}<table id="rows"><thead>{head}</thead><tbody>{"".join(out)}</tbody></table>'
 
 
 def render(scored: dict, notice: str = "") -> str:
@@ -531,7 +595,10 @@ def render(scored: dict, notice: str = "") -> str:
             f"<h2>All rows</h2>{_row_table(scored['rows'], baseline)}"
         )
     banner = f'<div class="notice">{escape(notice)}</div>' if notice else ""
-    return f"<!doctype html><meta charset=utf-8><title>Resolver evals</title><style>{CSS}</style><h1>Resolver evals</h1>{banner}{body}"
+    return (
+        f"<!doctype html><meta charset=utf-8><title>Resolver evals</title><style>{CSS}</style>"
+        f"<h1>Resolver evals</h1>{banner}{body}<script>{SCRIPT}</script>"
+    )
 
 
 class Session:
