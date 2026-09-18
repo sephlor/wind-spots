@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>get_wind_forecast demo</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  form { display: flex; gap: .5rem; margin: 1rem 0; }
+  input { flex: 1; min-width: 0; padding: .5rem; font: inherit; }
+  button { padding: .5rem 1rem; font: inherit; }
+  h2 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+  pre { margin: 0; padding: .75rem; overflow: auto; max-height: 28rem; background: rgba(127,127,127,.12); border-radius: 6px; font-size: 13px; }
+  .small { font-size: .85rem; opacity: .75; }
+</style>
+</head>
+<body>
+<h1>get_wind_forecast demo</h1>
+<p>Type a spot name and press Run to see the exact request sent to the wind forecast
+tool and the response it sends back. Names are resolved the same way as for the connector.</p>
+
+<form id="form">
+  <input id="name" maxlength="100" placeholder="e.g. crissy field" required autofocus>
+  <button id="run" type="submit">Run</button>
+</form>
+
+<p class="small">For simple testing, this takes a spot name as text only. Coordinates
+(to bias matching) and a number of hours aren't supported yet; it always asks for 6 hours.</p>
+
+<div id="out" hidden>
+  <h2>Request</h2>
+  <pre id="request"></pre>
+  <h2>Response <span id="status" class="small"></span></h2>
+  <pre id="response"></pre>
+</div>
+
+<p class="small">Weather data by <a href="https://open-meteo.com">Open-Meteo.com</a> (CC BY 4.0).
+Requests are logged.</p>
+
+<script>
+  const form = document.getElementById("form");
+  const run = document.getElementById("run");
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    run.disabled = true;
+    document.getElementById("out").hidden = false;
+    document.getElementById("status").textContent = "";
+    document.getElementById("request").textContent = "";
+    document.getElementById("response").textContent = "Running…";
+    try {
+      const reply = await fetch("/demo/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: document.getElementById("name").value }),
+      });
+      const data = await reply.json();
+      document.getElementById("status").textContent = "HTTP " + reply.status;
+      document.getElementById("request").textContent = data.request ? JSON.stringify(data.request, null, 2) : "";
+      document.getElementById("response").textContent = JSON.stringify(data.response || data, null, 2);
+    } catch (error) {
+      document.getElementById("response").textContent = "Couldn't reach the server.";
+    } finally {
+      run.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
