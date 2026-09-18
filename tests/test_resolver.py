@@ -15,6 +15,7 @@ from app.resolver import (
     EXACT_SCORE,
     FUZZY_SCORE_CEILING,
     FUZZY_CONFIRM_BELOW,
+    FUZZY_MIN_LENGTH,
     FUZZY_SCORE_CUTOFF,
     Resolver,
     haversine_km,
@@ -162,6 +163,49 @@ def test_a_miss_is_an_empty_list():
 def test_scores_are_ordered_descending():
     hits = _resolve("3rd ave")
     assert hits == sorted(hits, key=lambda c: -c.score)
+
+
+# --- short names ------------------------------------------------------------
+
+TREASURE_ISLAND = Spot(
+    id="treasure-island", name="Treasure Island", lat=37.82, lon=-122.37,
+    slug="treasure-island", aliases=("ti",), tier=Tier.CURATED,
+)
+STINSON_BEACH = Spot(
+    id="stinson-beach", name="Stinson Beach", lat=37.9, lon=-122.64,
+    slug="stinson-beach", tier=Tier.COMMUNITY,
+)
+RACE_TRACK = Spot(
+    id="race-track", name="Race Track", lat=37.6, lon=-122.3,
+    slug="race-track", aliases=("racetrack",), tier=Tier.CURATED,
+)
+RAK = Spot(id="rak", name="RAK", lat=25.7, lon=55.9, slug="rak", tier=Tier.COMMUNITY)
+SHORT_NAME_RESOLVER = Resolver(Gazetteer((TREASURE_ISLAND, STINSON_BEACH, RACE_TRACK, RAK)))
+
+
+def _resolve_short(query):
+    return asyncio.run(SHORT_NAME_RESOLVER.resolve(query))
+
+
+def test_a_short_alias_matches_only_itself():
+    """"ti" is inside "stinson", and WRatio says so; it is still just an alias."""
+    assert len("ti") < FUZZY_MIN_LENGTH
+    hits = _resolve_short("ti")
+    assert [c.spot.slug for c in hits] == ["treasure-island"]
+    assert hits[0].match_type is MatchType.ALIAS
+
+
+def test_a_short_query_never_falls_to_fuzzy():
+    assert _resolve_short("rac") == []  # would be 0.77 for Race Track
+
+
+def test_a_short_name_is_not_fuzzy_matched_inside_a_longer_query():
+    """"rak" is inside "racetrak", but a typo of Race Track is Race Track."""
+    assert len("rak") < FUZZY_MIN_LENGTH
+    hits = _resolve_short("racetrak")
+    assert [c.spot.slug for c in hits] == ["race-track"]
+    # A short name is still found by its own name.
+    assert [c.spot.slug for c in _resolve_short("rak")] == ["rak"]
 
 
 def test_only_a_weak_fuzzy_match_needs_confirmation():

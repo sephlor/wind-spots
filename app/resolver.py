@@ -20,6 +20,12 @@ ALIAS_SCORE = 0.95
 FUZZY_SCORE_CUTOFF = 86.0
 FUZZY_SCORE_CEILING = 0.85
 
+# Names and queries shorter than this take no part in fuzzy matching. A couple
+# of letters can't tell a typo from a coincidence: WRatio finds "ti" inside 36
+# other forms and "rak" inside "racetrak". Short names still match exactly, or
+# through an alias.
+FUZZY_MIN_LENGTH = 4
+
 # A best match that came from the fuzzy layer and scores below this is a guess,
 # not an answer: a typo of a known spot scores above it (0.77-0.82 in the eval
 # set), a coincidental overlap of letters does not.
@@ -134,9 +140,17 @@ class Resolver:
 
     def _fuzzy(self, normalized: str) -> list[tuple[Spot, float]]:
         """
-        Scan every surface form, names and aliases, for near matches.
+        Scan every surface form, names and aliases, for near matches. Queries and
+        forms shorter than FUZZY_MIN_LENGTH are skipped.
         """
-        forms = self._gazetteer.surface_forms
+        if len(normalized) < FUZZY_MIN_LENGTH:
+            return []
+
+        forms = [
+            (form, spot)
+            for form, spot in self._gazetteer.surface_forms
+            if len(form) >= FUZZY_MIN_LENGTH
+        ]
         if not forms:
             return []
 

@@ -11,7 +11,7 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 |---|---|
 | `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. `Spot` and `Region` validate their fields on construction; `Spot.from_dict()` is the strict reader for data rows. |
 | `app/gazetteer.py` | `load_spots()` reads every `data/*.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes them into name/alias dicts plus a flat tuple for fuzzy matching. |
-| `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. |
+| `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. Fuzzy skips queries and names under 4 characters, and matches below a confidence bar are asked about, not forecast (see [The tool](#the-tool)). |
 | `app/forecast.py` | One Open-Meteo call, one exception type, each call written to the traffic log. Knows nothing about spot names. |
 | `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, nothing else. |
