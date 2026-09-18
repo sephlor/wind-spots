@@ -6,11 +6,24 @@ in `data/`. Run it before and after changing the data, the fuzzy scorer or a
 geocoder backend, and compare the output.
 
 ```bash
-.venv/bin/python evals/run_eval.py                    # score, compare to baseline
-.venv/bin/python evals/run_eval.py --update-baseline  # score, then save as baseline
+.venv/bin/python evals/run_eval.py                          # score, show in a web page
+.venv/bin/python evals/run_eval.py --cli                    # score, print to the terminal
+.venv/bin/python evals/run_eval.py --cli --update-baseline  # score, then save as baseline
 ```
 
-Exit codes: `0` every row passed; `1` a row failed; `2` the eval set is
+The web page (http://127.0.0.1:8002, `--port N` to change; local development
+only, no auth) shows the current run beside `baseline.json`, with every changed
+row highlighted. Two buttons:
+
+- **Rerun eval** scores again in a fresh process, picking up edits to the eval
+  set, the data or the resolver code.
+- **Update baseline** saves the results on screen as `baseline.json`.
+
+The baseline only changes when you update it, so the loop is: add rows or change
+the resolver or data, rerun to see what moved, and update the baseline once the
+result is what you want.
+
+Exit codes (`--cli`): `0` every row passed; `1` a row failed; `2` the eval set is
 malformed, and nothing was scored.
 
 Each line is parsed into an `EvalRow` (in `run_eval.py`), which rejects: invalid
