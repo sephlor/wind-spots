@@ -5,10 +5,10 @@ Test forecast client with offline MockTransport.
 import asyncio
 import json
 import pathlib
-import sqlite3
 
 import httpx
 import pytest
+from conftest import rows
 
 from app.audit import TrafficLog
 from app.forecast import (
@@ -46,14 +46,6 @@ def _run(client_handler, lat=LAT, lon=LON, hours=6, log=NO_LOG):
 
     return asyncio.run(go())
 
-
-def rows(path, sql, *params):
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    try:
-        return [dict(row) for row in conn.execute(sql, params)]
-    finally:
-        conn.close()
 
 
 def _ok(request):
@@ -243,41 +235,30 @@ def test_a_successful_call_is_logged(tmp_path):
     assert call["duration_ms"] >= 0
 
 
-def _failed_call(tmp_path, handler):
-    """Run `handler` against a fresh db and return the logged row."""
+def _timeout(request):
+    raise httpx.ReadTimeout("too slow", request=request)
+
+
+def _unreachable(request):
+    raise httpx.ConnectError("no route to host", request=request)
+
+
+@pytest.mark.parametrize(
+    "handler, http_status, error",
+    [
+        pytest.param(_timeout, None, "timeout", id="timeout"),
+        pytest.param(lambda request: httpx.Response(429, json={}), 429, "rate_limited", id="rate-limited"),
+        pytest.param(lambda request: httpx.Response(500, json={}), 500, "http_error", id="non-2xx"),
+        pytest.param(_unreachable, None, "transport_error", id="transport-error"),
+        pytest.param(
+            lambda request: httpx.Response(200, text="not json"), 200, "unparseable_response", id="unparseable"
+        ),
+    ],
+)
+def test_a_failed_call_is_logged(tmp_path, handler, http_status, error):
     db = tmp_path / "traffic.db"
     with pytest.raises(ForecastUnavailable):
         _run(handler, log=TrafficLog(db))
+
     [call] = rows(db, "SELECT * FROM external_api_calls")
-    return call
-
-
-def test_a_timeout_is_logged(tmp_path):
-    def timeout(request):
-        raise httpx.ReadTimeout("too slow", request=request)
-
-    call = _failed_call(tmp_path, timeout)
-    assert (call["status"], call["http_status"], call["error"]) == ("error", None, "timeout")
-
-
-def test_rate_limiting_is_logged(tmp_path):
-    call = _failed_call(tmp_path, lambda request: httpx.Response(429, json={}))
-    assert (call["status"], call["http_status"], call["error"]) == ("error", 429, "rate_limited")
-
-
-def test_a_non_2xx_status_is_logged(tmp_path):
-    call = _failed_call(tmp_path, lambda request: httpx.Response(500, json={}))
-    assert (call["status"], call["http_status"], call["error"]) == ("error", 500, "http_error")
-
-
-def test_a_transport_error_is_logged(tmp_path):
-    def unreachable(request):
-        raise httpx.ConnectError("no route to host", request=request)
-
-    call = _failed_call(tmp_path, unreachable)
-    assert (call["status"], call["http_status"], call["error"]) == ("error", None, "transport_error")
-
-
-def test_an_unparseable_response_is_logged(tmp_path):
-    call = _failed_call(tmp_path, lambda request: httpx.Response(200, text="not json"))
-    assert (call["status"], call["http_status"], call["error"]) == ("error", 200, "unparseable_response")
+    assert (call["status"], call["http_status"], call["error"]) == ("error", http_status, error)

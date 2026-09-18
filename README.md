@@ -12,8 +12,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. `Spot` and `Region` validate their fields on construction; `Spot.from_dict()` is the strict reader for data rows. |
 | `app/gazetteer.py` | `load_spots()` reads every `data/*.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes them into name/alias dicts plus a flat tuple for fuzzy matching. |
 | `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. |
-| `app/forecast.py` | One Open-Meteo call, one exception type. Knows nothing about spot names. |
-| `app/audit.py` | The traffic log includes every tool call and each spot. Misses are the point. |
+| `app/forecast.py` | One Open-Meteo call, one exception type, each call written to the traffic log. Knows nothing about spot names. |
+| `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, nothing else. |
 | `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
 
@@ -46,8 +46,8 @@ Tests run on the host, not in the container:
 | `tests/test_resolver.py` | Resolver behaviour on a small fixed corpus: layers, scoring, bias, JSON round-trips, resolution/forecast separation. |
 | `tests/test_gazetteer.py` | `normalize()` and the name/alias indexes on a small fixed corpus; loading and validating spot rows. |
 | `tests/test_gazetteer_data.py` | Checks over the real data: every row loads, the data policy (see [Spot data](#spot-data)), and through the resolver, every name and alias is reachable and bias never removes a candidate. `-k "not resolver"` runs only the fast row checks. |
-| `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture. |
-| `tests/test_traffic_log.py` | The traffic log tables and summary view, and what a tool call writes. |
+| `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture, and the rows each call logs. |
+| `tests/test_traffic_log.py` | The traffic log tables and summary view, what a tool call writes, and how external calls link to it. |
 
 `conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
 test run never writes to the traffic log.

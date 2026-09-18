@@ -102,7 +102,6 @@ async def _fetch_payload(
             call.error = "transport_error"
             raise ForecastUnavailable(f"Could not reach Open-Meteo: {exc}") from exc
         except ValueError as exc:
-            call.http_status = response.status_code
             call.error = "unparseable_response"
             raise ForecastUnavailable(
                 "Open-Meteo returned a response I couldn't parse."

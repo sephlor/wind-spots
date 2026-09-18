@@ -33,7 +33,7 @@ import pathlib
 import sqlite3
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import astuple, dataclass, fields
@@ -145,13 +145,6 @@ INSERT_CALL = (
 
 logger = logging.getLogger(__name__)
 
-# External calls made while a tool call is running, collected so they can be
-# written with that call's id. None outside a tool call.
-_pending_external_calls: ContextVar["list[ExternalCallRecord] | None"] = ContextVar(
-    "pending_external_calls", default=None
-)
-
-
 @dataclass
 class ExternalCallRecord:
     """One outbound call, as a row in external_api_calls."""
@@ -183,6 +176,13 @@ class ExternalCallOutcome:
 
     http_status: int | None = None
     error: str | None = None
+
+
+# External calls made while a tool call is running, held until the call's row
+# exists so they can be written with its id. None outside a tool call.
+_pending_external_calls: ContextVar[list[ExternalCallRecord] | None] = ContextVar(
+    "pending_external_calls", default=None
+)
 
 
 @dataclass
@@ -447,7 +447,7 @@ class TrafficLog:
         request: dict,
         response: dict | None,
         spots: list[SpotRecord],
-        external_calls: list[ExternalCallRecord] = (),
+        external_calls: Sequence[ExternalCallRecord] = (),
         exception: str | None = None,
         client_name: str | None = None,
         session_id: str | None = None,

@@ -1,12 +1,12 @@
 """
-Traffic log: the two tables, the summary view, and what the tool writes.
+Traffic log: the tables, the summary view, external call rows, and what the tool writes.
 """
 
 import asyncio
 import json
-import sqlite3
 
 import pytest
+from conftest import rows
 from mcp.client import Client
 from mcp.types import Implementation
 
@@ -28,15 +28,6 @@ FORECAST = Forecast(
     ),
     hourly=(),
 )
-
-
-def rows(path, sql, *params):
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    try:
-        return [dict(row) for row in conn.execute(sql, params)]
-    finally:
-        conn.close()
 
 
 SCHEMA = {"input": {"type": "object"}, "output": {"type": "object"}}
