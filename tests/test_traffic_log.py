@@ -184,7 +184,7 @@ def db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def forecast_ok(monkeypatch):
-    async def fake(client, lat, lon, hours):
+    async def fake(client, lat, lon, hours, log):
         return FORECAST
 
     monkeypatch.setattr(server, "fetch_forecast", fake)
@@ -282,7 +282,7 @@ def test_calls_share_a_schema_version(db, forecast_ok):
 
 
 def test_forecast_failure_keeps_resolution(db, monkeypatch):
-    async def fail(client, lat, lon, hours):
+    async def fail(client, lat, lon, hours, log):
         raise ForecastUnavailable("Open-Meteo timed out.")
 
     monkeypatch.setattr(server, "fetch_forecast", fail)

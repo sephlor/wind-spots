@@ -4,6 +4,7 @@ Get wind forecasts for lat/long from Open-Meteo.
 
 import httpx
 
+from app.audit import TrafficLog
 from app.models import response_dataclass
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
@@ -58,7 +59,9 @@ class Forecast:
     hourly: tuple[HourlyPoint, ...]
 
 
-async def _fetch_payload(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
+async def _fetch_payload(
+    client: httpx.AsyncClient, lat: float, lon: float, log: TrafficLog
+) -> dict:
     """One upstream call. Raises ForecastUnavailable; never returns partial data."""
     params = {
         "latitude": lat,
@@ -75,35 +78,44 @@ async def _fetch_payload(client: httpx.AsyncClient, lat: float, lon: float) -> d
         "forecast_days": FORECAST_DAYS,
     }
 
-    try:
-        response = await client.get(OPEN_METEO_URL, params=params, timeout=TIMEOUT_SECONDS)
-        response.raise_for_status()
-        return response.json()
-    except httpx.TimeoutException as exc:
-        raise ForecastUnavailable("Open-Meteo timed out.") from exc
-    except httpx.HTTPStatusError as exc:
-        status = exc.response.status_code
-        if status == 429:
+    async with log.logged_external_call(
+        provider="open-meteo", purpose="forecast", lat=lat, lon=lon
+    ) as call:
+        try:
+            response = await client.get(OPEN_METEO_URL, params=params, timeout=TIMEOUT_SECONDS)
+            response.raise_for_status()
+            call.http_status = response.status_code
+            return response.json()
+        except httpx.TimeoutException as exc:
+            call.error = "timeout"
+            raise ForecastUnavailable("Open-Meteo timed out.") from exc
+        except httpx.HTTPStatusError as exc:
+            call.http_status = exc.response.status_code
+            call.error = "rate_limited" if call.http_status == 429 else "http_error"
+            if call.http_status == 429:
+                raise ForecastUnavailable(
+                    "Open-Meteo is rate-limiting requests right now."
+                ) from exc
+            raise ForecastUnavailable(f"Open-Meteo returned HTTP {call.http_status}.") from exc
+        except httpx.HTTPError as exc:
+            call.error = "transport_error"
+            raise ForecastUnavailable(f"Could not reach Open-Meteo: {exc}") from exc
+        except ValueError as exc:
+            call.http_status = response.status_code
+            call.error = "unparseable_response"
             raise ForecastUnavailable(
-                "Open-Meteo is rate-limiting requests right now."
+                "Open-Meteo returned a response I couldn't parse."
             ) from exc
-        raise ForecastUnavailable(f"Open-Meteo returned HTTP {status}.") from exc
-    except httpx.HTTPError as exc:
-        raise ForecastUnavailable(f"Could not reach Open-Meteo: {exc}") from exc
-    except ValueError as exc:
-        raise ForecastUnavailable(
-            "Open-Meteo returned a response I couldn't parse."
-        ) from exc
 
 
 async def fetch_forecast(
-    client: httpx.AsyncClient, lat: float, lon: float, hours: int
+    client: httpx.AsyncClient, lat: float, lon: float, hours: int, log: TrafficLog
 ) -> Forecast:
     """Current conditions plus the next `hours` hourly slots at the location.
 
     Raises ForecastUnavailable if Open-Meteo can't be reached or understood.
     """
-    data = await _fetch_payload(client, lat, lon)
+    data = await _fetch_payload(client, lat, lon, log)
 
     try:
         current = data["current"]

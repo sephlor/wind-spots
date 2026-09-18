@@ -5,10 +5,12 @@ Test forecast client with offline MockTransport.
 import asyncio
 import json
 import pathlib
+import sqlite3
 
 import httpx
 import pytest
 
+from app.audit import TrafficLog
 from app.forecast import (
     FORECAST_DAYS,
     OPEN_METEO_URL,
@@ -31,16 +33,27 @@ LAT, LON = 37.8043, -122.4658
 CURRENT_HOUR = "14:00"
 FIRST_SLOT_AFTER_NOW = "14:00"
 
+NO_LOG = TrafficLog(None)
 
-def _run(client_handler, lat=LAT, lon=LON, hours=6):
+
+def _run(client_handler, lat=LAT, lon=LON, hours=6, log=NO_LOG):
     """Drive fetch_forecast against a mock transport and return the Forecast."""
 
     async def go():
         transport = httpx.MockTransport(client_handler)
         async with httpx.AsyncClient(transport=transport) as client:
-            return await fetch_forecast(client, lat, lon, hours)
+            return await fetch_forecast(client, lat, lon, hours, log)
 
     return asyncio.run(go())
+
+
+def rows(path, sql, *params):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(row) for row in conn.execute(sql, params)]
+    finally:
+        conn.close()
 
 
 def _ok(request):
@@ -213,3 +226,58 @@ def test_every_failure_is_the_same_exception_type():
     for handler in handlers:
         with pytest.raises(ForecastUnavailable):
             _run(handler)
+
+
+# --- external call logging --------------------------------------------
+
+def test_a_successful_call_is_logged(tmp_path):
+    db = tmp_path / "traffic.db"
+    _run(_ok, log=TrafficLog(db))
+
+    [call] = rows(db, "SELECT * FROM external_api_calls")
+    assert (call["provider"], call["purpose"]) == ("open-meteo", "forecast")
+    assert call["status"] == "ok"
+    assert call["http_status"] == 200
+    assert (call["lat"], call["lon"]) == (LAT, LON)
+    assert call["error"] is None
+    assert call["duration_ms"] >= 0
+
+
+def _failed_call(tmp_path, handler):
+    """Run `handler` against a fresh db and return the logged row."""
+    db = tmp_path / "traffic.db"
+    with pytest.raises(ForecastUnavailable):
+        _run(handler, log=TrafficLog(db))
+    [call] = rows(db, "SELECT * FROM external_api_calls")
+    return call
+
+
+def test_a_timeout_is_logged(tmp_path):
+    def timeout(request):
+        raise httpx.ReadTimeout("too slow", request=request)
+
+    call = _failed_call(tmp_path, timeout)
+    assert (call["status"], call["http_status"], call["error"]) == ("error", None, "timeout")
+
+
+def test_rate_limiting_is_logged(tmp_path):
+    call = _failed_call(tmp_path, lambda request: httpx.Response(429, json={}))
+    assert (call["status"], call["http_status"], call["error"]) == ("error", 429, "rate_limited")
+
+
+def test_a_non_2xx_status_is_logged(tmp_path):
+    call = _failed_call(tmp_path, lambda request: httpx.Response(500, json={}))
+    assert (call["status"], call["http_status"], call["error"]) == ("error", 500, "http_error")
+
+
+def test_a_transport_error_is_logged(tmp_path):
+    def unreachable(request):
+        raise httpx.ConnectError("no route to host", request=request)
+
+    call = _failed_call(tmp_path, unreachable)
+    assert (call["status"], call["http_status"], call["error"]) == ("error", None, "transport_error")
+
+
+def test_an_unparseable_response_is_logged(tmp_path):
+    call = _failed_call(tmp_path, lambda request: httpx.Response(200, text="not json"))
+    assert (call["status"], call["http_status"], call["error"]) == ("error", 200, "unparseable_response")

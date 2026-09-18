@@ -1,7 +1,10 @@
-"""Traffic log. One row per get_wind_forecast call, one row per spot asked for.
+"""Traffic log. One row per get_wind_forecast call, one row per spot asked for,
+one row per outbound call to a third-party API.
 
 A query that resolves to nothing is a folk name the gazetteer hasn't learned,
-and it is invisible unless something writes it down.
+and it is invisible unless something writes it down. Likewise, load on a
+provider we don't control (Open-Meteo today; a geocoder tomorrow) is invisible
+unless every call to it is written down too.
 
 The call row keeps the raw request and response. Anything derivable from them
 (hours, near, counts, status) comes from the summary view, not a column. Spot
@@ -11,6 +14,12 @@ Each call row points at the tool's published schema in
 get_wind_forecast_schemas. A schema gets a new id the first time a call is
 logged with it, so changing the request or response shape versions the log
 without anyone bumping a number.
+
+External API calls are logged independently of the tool call, by whichever
+module makes the request (`forecast.py` today) through
+`TrafficLog.logged_external_call`. `provider` + `purpose` (e.g.
+`("open-meteo", "forecast")`, `("nominatim", "geocode")`) is what makes this
+generalize to future providers without changing shape.
 """
 
 import functools
@@ -24,6 +33,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import astuple, dataclass, fields
 from datetime import datetime, timezone
 
@@ -82,6 +92,22 @@ CREATE INDEX IF NOT EXISTS gwf_spots_query   ON get_wind_forecast_spots(query);
 CREATE INDEX IF NOT EXISTS gwf_spots_outcome ON get_wind_forecast_spots(resolution_outcome);
 CREATE INDEX IF NOT EXISTS gwf_spots_spot_id ON get_wind_forecast_spots(spot_id);
 
+CREATE TABLE IF NOT EXISTS external_api_calls (
+    id          INTEGER PRIMARY KEY,
+    ts          TEXT    NOT NULL,
+    provider    TEXT    NOT NULL,
+    purpose     TEXT    NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    status      TEXT    NOT NULL,  -- ok | error
+    http_status INTEGER,
+    lat         REAL,
+    lon         REAL,
+    query       TEXT,
+    error       TEXT
+);
+CREATE INDEX IF NOT EXISTS external_calls_ts       ON external_api_calls(ts);
+CREATE INDEX IF NOT EXISTS external_calls_provider ON external_api_calls(provider, purpose);
+
 CREATE VIEW IF NOT EXISTS get_wind_forecast_calls_summary AS
 SELECT c.id, c.ts, c.duration_ms, c.client_name, c.session_id, c.exception,
        json_extract(c.request_json, '$.hours')          AS hours,
@@ -113,7 +139,22 @@ INSERT_CALL = (
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
+INSERT_EXTERNAL_CALL = (
+    "INSERT INTO external_api_calls"
+    " (ts, provider, purpose, duration_ms, status, http_status, lat, lon, query, error)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ExternalCallOutcome:
+    """Mutable result of one outbound call, filled in by the caller of
+    `TrafficLog.logged_external_call` as it learns more."""
+
+    http_status: int | None = None
+    error: str | None = None
 
 
 @dataclass
@@ -250,6 +291,48 @@ class TrafficLog:
             return cls(None)
         return cls(pathlib.Path(value or DEFAULT_PATH))
 
+    @asynccontextmanager
+    async def logged_external_call(
+        self,
+        *,
+        provider: str,
+        purpose: str,
+        lat: float | None = None,
+        lon: float | None = None,
+        query: str | None = None,
+    ):
+        """Times one outbound call to a third-party API (Open-Meteo, a
+        geocoder, ...) and records it to `external_api_calls`.
+
+        Yields an `ExternalCallOutcome` the caller fills in as it learns more
+        (e.g. `http_status` once a response arrives). Recorded as `status="ok"`
+        unless the block raises or sets `.error` itself, in which case the
+        raised exception is used. Never raises on its own account -- logging
+        cannot fail a request.
+        """
+        ts = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        started = time.monotonic()
+        outcome = ExternalCallOutcome()
+        try:
+            yield outcome
+        except BaseException as exc:
+            if outcome.error is None:
+                outcome.error = repr(exc)
+            raise
+        finally:
+            self.record_external_call(
+                ts=ts,
+                provider=provider,
+                purpose=purpose,
+                duration_ms=round((time.monotonic() - started) * 1000),
+                status="error" if outcome.error else "ok",
+                http_status=outcome.http_status,
+                lat=lat,
+                lon=lon,
+                query=query,
+                error=outcome.error,
+            )
+
     def logs_calls(self, *, max_spots: int, schema: Callable[[], Awaitable[dict]]):
         """Decorator for get_wind_forecast: log every call that reaches it,
         including ones that raise.
@@ -363,6 +446,42 @@ class TrafficLog:
                         conn.executemany(
                             INSERT_SPOT,
                             [(cursor.lastrowid, *astuple(spot)) for spot in spots],
+                        )
+                finally:
+                    conn.close()
+        except Exception:
+            if not self._warned:
+                self._warned = True
+                logger.warning("Traffic log unavailable at %s; continuing.", self.path)
+
+    def record_external_call(
+        self,
+        *,
+        ts: str,
+        provider: str,
+        purpose: str,
+        duration_ms: int,
+        status: str,
+        http_status: int | None = None,
+        lat: float | None = None,
+        lon: float | None = None,
+        query: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Write one outbound call to a third-party API. Never raises --
+        logging cannot fail a request."""
+        if self.path is None:
+            return
+        try:
+            with self._lock:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                conn = sqlite3.connect(self.path)
+                try:
+                    conn.executescript(SCHEMA)
+                    with conn:
+                        conn.execute(
+                            INSERT_EXTERNAL_CALL,
+                            (ts, provider, purpose, duration_ms, status, http_status, lat, lon, query, error),
                         )
                 finally:
                     conn.close()
