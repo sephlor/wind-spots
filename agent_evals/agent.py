@@ -1,0 +1,170 @@
+"""The agent loop: a model, the MCP server's tools, and a task.
+
+    user prompt -> model -> tool call? -> MCP server -> tool result -> model -> ...
+
+The loop ends when the model answers without calling a tool, when it has used
+up `max_turns` model calls, or when something raises. Every step is recorded in
+a Trajectory as it happens, so a run that fails halfway still leaves a record.
+
+Two boundaries, kept separate on purpose:
+
+- The model side is Gemini (google-genai). Its types are converted into plain
+  dicts before they reach the Trajectory, so nothing outside this module
+  depends on the provider.
+- The tool side is a real MCP client. The model sees the tool exactly as any
+  MCP client sees it (name, description, input schema from `list_tools`), and
+  every call goes through `call_tool`, the same path Claude or ChatGPT use.
+"""
+
+import time
+
+from google.genai import types
+from mcp.client import Client
+
+from agent_evals.trajectory import StopReason, Trajectory
+
+SYSTEM_PROMPT = (
+    "You help people who kitesurf, windsurf and wingfoil decide where and when "
+    "to ride. Use the tools you have. Keep replies short."
+)
+
+DEFAULT_MAX_TURNS = 6
+
+
+async def gemini_tools(mcp_client: Client) -> types.Tool:
+    """The MCP server's tools, declared the way Gemini expects them.
+
+    The MCP input schema is passed through untouched as JSON Schema, so the
+    model sees the same contract every other client sees.
+    """
+    listed = await mcp_client.list_tools()
+    return types.Tool(
+        function_declarations=[
+            types.FunctionDeclaration(
+                name=tool.name,
+                description=tool.description,
+                parameters_json_schema=tool.input_schema,
+            )
+            for tool in listed.tools
+        ]
+    )
+
+
+def tool_payload(result) -> tuple[bool, dict]:
+    """(is_error, payload) for one MCP tool result.
+
+    Prefer the structured result, the JSON the tool declares in its output
+    schema. Fall back to the text blocks. Gemini wants a JSON object back, so
+    anything else is wrapped as {"result": ...}.
+    """
+    if result.structured_content is not None:
+        payload = result.structured_content
+    else:
+        payload = "\n".join(block.text for block in result.content if block.type == "text")
+    if result.is_error:
+        return True, {"error": payload}
+    if not isinstance(payload, dict):
+        payload = {"result": payload}
+    return False, payload
+
+
+def _usage(response) -> dict:
+    """Tokens for one model call. Thinking tokens are billed as output, so they count as output."""
+    meta = response.usage_metadata
+    if meta is None:
+        return {"input_tokens": 0, "output_tokens": 0}
+    return {
+        "input_tokens": meta.prompt_token_count or 0,
+        "output_tokens": (meta.candidates_token_count or 0) + (meta.thoughts_token_count or 0),
+    }
+
+
+async def run_task(
+    task: dict,
+    *,
+    model_client,
+    model: str,
+    mcp_client: Client,
+    max_turns: int = DEFAULT_MAX_TURNS,
+    system_prompt: str = SYSTEM_PROMPT,
+) -> Trajectory:
+    """Run one task to the end and return its trajectory. Never raises for a failed run."""
+    trajectory = Trajectory(task_id=task["id"], task=task, model=model, system_prompt=system_prompt)
+    started = time.monotonic()
+
+    try:
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            tools=[await gemini_tools(mcp_client)],
+            # We run the tools ourselves, so each call can be recorded.
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        )
+
+        # The conversation as Gemini sees it. The Trajectory is our copy; this
+        # one keeps Gemini's own objects (thought signatures included), which
+        # it needs back on every call.
+        contents = [types.Content(role="user", parts=[types.Part(text=task["prompt"])])]
+        trajectory.add_user(task["prompt"])
+
+        for _ in range(max_turns):
+            response = await model_client.aio.models.generate_content(
+                model=model, contents=contents, config=config
+            )
+            if not response.candidates or response.candidates[0].content is None:
+                reason = response.candidates[0].finish_reason if response.candidates else "no candidates"
+                raise RuntimeError(f"model returned no content ({reason})")
+
+            content = response.candidates[0].content
+            contents.append(content)
+            parts = content.parts or []
+
+            text = "".join(part.text for part in parts if part.text and not part.thought) or None
+            calls = [part.function_call for part in parts if part.function_call]
+            call_ids = [call.id or f"call_{len(trajectory.tool_calls) + i}" for i, call in enumerate(calls)]
+            trajectory.add_model(
+                text,
+                [
+                    {"id": call_id, "name": call.name, "args": dict(call.args or {})}
+                    for call_id, call in zip(call_ids, calls)
+                ],
+                _usage(response),
+            )
+
+            if not calls:
+                trajectory.final_answer = text
+                trajectory.stop_reason = StopReason.FINAL_ANSWER
+                break
+
+            replies = []
+            for call_id, call in zip(call_ids, calls):
+                is_error, payload = await _call_tool(mcp_client, call, call_id, trajectory)
+                replies.append(
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            id=call.id, name=call.name, response=payload
+                        )
+                    )
+                )
+            contents.append(types.Content(role="user", parts=replies))
+        else:
+            trajectory.stop_reason = StopReason.MAX_TURNS
+
+    except Exception as exc:  # noqa: BLE001 -- a failed run is still a result to keep
+        trajectory.stop_reason = StopReason.ERROR
+        trajectory.error = f"{type(exc).__name__}: {exc}"
+
+    trajectory.duration_ms = int((time.monotonic() - started) * 1000)
+    return trajectory
+
+
+async def _call_tool(mcp_client: Client, call, call_id: str, trajectory: Trajectory) -> tuple[bool, dict]:
+    """Run one tool call over MCP and record it. A failing call becomes an error result, not a crash."""
+    started = time.monotonic()
+    try:
+        is_error, payload = tool_payload(await mcp_client.call_tool(call.name, dict(call.args or {})))
+    except Exception as exc:  # noqa: BLE001 -- the model should see the failure, like any client would
+        is_error, payload = True, {"error": f"{type(exc).__name__}: {exc}"}
+    trajectory.add_tool_result(
+        call_id, call.name, is_error, payload, int((time.monotonic() - started) * 1000)
+    )
+    return is_error, payload
