@@ -1,0 +1,79 @@
+# Agent evals
+
+`evals/` measures the resolver on its own: a name goes in, candidates come out.
+This measures the whole agent: a model is given a task, uses the MCP tool
+however it decides to, and answers. What gets graded is the **trajectory**,
+the full record of that run, not just the final answer.
+
+## Run it
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r agent_evals/requirements.txt
+export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier is enough)
+
+.venv/bin/python -m agent_evals.run                     # every task in tasks.jsonl
+.venv/bin/python -m agent_evals.run --task crissy-now   # one task
+.venv/bin/python -m agent_evals.run --model gemini-3.8-flash
+```
+
+The MCP server runs in-process: the harness connects an MCP client to the
+server object directly, with no port and nothing to start. The model sees the
+tool exactly as a remote client does, from `list_tools`, and every call goes
+through `call_tool`. Forecasts are fetched live from Open-Meteo, so the same
+task can get different numbers from one run to the next.
+
+Tasks run one after another. Each finished trajectory is appended to
+`agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript.
+
+## How the pieces fit
+
+| file | what it does |
+|---|---|
+| `tasks.jsonl` | one task per line: `id`, `prompt` (the user's words), `notes` (what a good run looks like, for you and not the model) |
+| `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
+| `trajectory.py` | the record of one run, provider-neutral, one JSON line |
+| `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
+
+The loop ends when the model replies without calling a tool (`final_answer`),
+after `--max-turns` model calls (`max_turns`), or on an exception (`error`). A
+run that fails partway still saves everything up to the failure.
+
+Model API responses that mean "busy" or "slow down" (408, 429, 5xx) are retried
+up to 5 times with backoff before the run counts as an `error`, so an `error`
+stop reason means the API stayed down, not that the agent did something wrong.
+
+## Trajectory format
+
+```json
+{
+  "trajectory_id": "3f9c0a1b2c4d", "task_id": "crissy-now", "task": {...},
+  "model": "gemini-3.5-flash", "system_prompt": "...", "started_at": "...",
+  "steps": [
+    {"type": "user", "text": "Is Crissy Field windy enough to kite right now?"},
+    {"type": "model", "text": null,
+     "tool_calls": [{"id": "call_0", "name": "get_wind_forecast", "args": {"spots": ["Crissy Field"]}}],
+     "usage": {"input_tokens": 2400, "output_tokens": 30}},
+    {"type": "tool_result", "call_id": "call_0", "name": "get_wind_forecast",
+     "is_error": false, "result": {"forecasts": [...]}, "duration_ms": 310},
+    {"type": "model", "text": "Crissy is at 17 kn gusting 22 ...", "tool_calls": [], "usage": {...}}
+  ],
+  "final_answer": "Crissy is at 17 kn gusting 22 ...",
+  "stop_reason": "final_answer", "error": null, "duration_ms": 2900,
+  "usage": {"input_tokens": 5200, "output_tokens": 110}
+}
+```
+
+`output_tokens` includes the model's thinking tokens, because thinking is billed
+as output.
+
+## What to look for when you read a run
+
+These are the behaviors the tool description asks for:
+
+- Did it call the tool at all, or answer from memory?
+- Were the `spots` passed as the user wrote them, or "corrected"?
+- Did it pass `near` when the user said where they are?
+- On an unresolved name, did it say so, or invent coordinates or conditions?
+- On `needs_confirmation`, did it ask instead of presenting a candidate's wind?
+- Does the final answer report the numbers the tool returned, and only those?

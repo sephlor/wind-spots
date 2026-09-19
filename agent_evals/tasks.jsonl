@@ -1,0 +1,3 @@
+{"id": "crissy-now", "prompt": "Is Crissy Field windy enough to kite right now?", "notes": "Canonical name. One call, then report the real numbers."}
+{"id": "3rd-ave-afternoon", "prompt": "I'm in San Mateo. How's 3rd Ave looking this afternoon?", "notes": "Local alias for the Third Avenue launches. The user said where they are, so `near` should be passed."}
+{"id": "unknown-spot", "prompt": "What's the wind doing at Wobbly Pelican Beach today?", "notes": "Made-up name. The tool can't resolve it; the agent should say so, not invent coordinates or conditions."}
