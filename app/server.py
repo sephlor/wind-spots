@@ -22,6 +22,7 @@ from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forec
 from app.gazetteer import Gazetteer, load_spots
 from app.models import Candidate, GeoBias, Tier, response_dataclass
 from app.resolver import Resolver, needs_confirmation
+from app.demo import DemoPage
 
 # "WIND" on a phone keypad.
 PORT = 9463
@@ -369,6 +370,13 @@ async def get_wind_forecast(
             slots[index] = result
 
     return ForecastResponse(forecasts=slots, attribution=ATTRIBUTION)
+
+
+# The demo page is served by this process; it needs no extra container or proxy rule.
+DEMO = DemoPage(get_wind_forecast)
+mcp.custom_route("/demo", methods=["GET"])(DEMO.page)
+mcp.custom_route("/demo/", methods=["GET"])(DEMO.page)
+mcp.custom_route("/demo/run", methods=["POST"])(DEMO.run)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/forecast.py` | One Open-Meteo call, one exception type, each call written to the traffic log. Knows nothing about spot names. |
 | `app/ratelimit.py` | `DailyBudget`, a per-UTC-day cap on outbound calls to an upstream. |
 | `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
-| `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, nothing else. |
+| `app/demo.py`, `app/demo.html` | The demo page at `/demo`: a text box and a Run button that show the request sent to the tool and the response. |
+| `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, and the demo page's routes. |
 | `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
 | `datasette/` | Stock [Datasette](https://datasette.io), read-only, for browsing the traffic log (see [Traffic log](#traffic-log)). |
 | `authgate/` | A single-admin login gate in front of Datasette. No dashboard, no database access of its own -- see [Deployment](#deployment). |
@@ -60,6 +61,7 @@ Tests run on the host, not in the container:
 | `tests/test_gazetteer_data.py` | Checks over the real data: every row loads, the data policy (see [Spot data](#spot-data)), and through the resolver, every name and alias is reachable and bias never removes a candidate. `-k "not resolver"` runs only the fast row checks. |
 | `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture, and the rows each call logs. |
 | `tests/test_ratelimit.py` | The daily budget: exhaustion, day rollover, and how the forecast client reports it. |
+| `tests/test_demo.py` | The demo page: what it serves, what a run sends to the tool and returns, and its input and daily limits. |
 | `tests/test_traffic_log.py` | The traffic log tables and summary view, what a tool call writes, and how external calls link to it. |
 
 `conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
@@ -107,10 +109,29 @@ misses in the log.
 
 Open-Meteo calls are capped per UTC day (`OPEN_METEO_DAILY_BUDGET`, default
 6000; the free tier allows 10,000). It counts outbound calls, so a request
-naming twenty spots costs twenty, and it is the only limit on how much a caller
-can spend. Once spent, each spot answers with an error until 00:00 UTC, and
-the traffic log records those calls with `error = 'budget_exhausted'`. The count
-is in memory and starts over when the server restarts.
+naming twenty spots costs twenty, and it is the only limit on how much a
+connector caller can spend. The [demo page](#demo-page) spends from the same
+budget, under a daily cap of its own. Once spent, each spot answers with an
+error until 00:00 UTC, and the traffic log records those calls with
+`error = 'budget_exhausted'`. The count is in memory and starts over when the
+server restarts.
+
+## Demo page
+
+`https://<PUBLIC_HOST>/demo` is a one-box page for testers: type a spot name, press
+Run, and see the exact request (`get_wind_forecast` with `{"spots": [name],
+"hours": 6}`) and the tool's response. `POST /demo/run` does the work, calling
+the tool in-process, so it resolves, asks and logs as a connector call does.
+Its calls are logged with client name `wind-demo-web`.
+
+It is public and unauthenticated, so it is capped at `DEMO_DAILY_RUNS` runs per
+UTC day across everyone (default 3000). A run is one Open-Meteo call, so this
+also limits how much of the [call budget](#call-budget) the page can use. It
+takes one name of up to 100 characters as plain text, and only `application/json`
+bodies. Coordinates (to bias matching) and a number of hours aren't accepted yet;
+every run asks for 6 hours.
+
+Locally: `python -m app.server`, then open http://localhost:9463/demo.
 
 ## Spot data
 
@@ -222,15 +243,16 @@ AUTHGATE_SESSION_HOURS=12
 **There is no auth on the MCP endpoint itself.** `MCP_PATH` is enough of a
 credential for now, and anyone with the URL gets wind numbers and gazetteer
 coordinates and spends this box's Open-Meteo quota. Rotating `MCP_PATH` is the
-only revocation lever short of `docker compose down`.
+only revocation lever short of `docker compose down`. The [demo page](#demo-page)
+is public too, but capped per day.
 
 `Caddyfile` holds both site blocks — local and production. Caddy routes on the
 Host header, so each environment matches its own and nothing is swapped at
 deploy time.
 
 Add `https://<PUBLIC_HOST><MCP_PATH>` as a custom connector — both values come
-from `.env` on the server. That URL is the only one it answers on; every other
-path (other than `/datasette` and `/auth`, below) is a 404.
+from `.env` on the server. That URL is the only MCP one it answers on; every other
+path (other than `/demo`, `/datasette` and `/auth`, below) is a 404.
 
 Then just ask: *"is Crissy on right now?"*, *"wind at 3rd ave and Sherman
 tomorrow morning?"* The client calls the tool on its own.
