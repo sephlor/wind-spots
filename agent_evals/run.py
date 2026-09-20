@@ -2,6 +2,7 @@
 
     .venv/bin/python -m agent_evals.run                      # every task in tasks.jsonl
     .venv/bin/python -m agent_evals.run --task crissy-now    # one task
+    .venv/bin/python -m agent_evals.run --category alias     # one category
     .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
 
 Needs GEMINI_API_KEY (from https://aistudio.google.com/apikey). The MCP server
@@ -28,6 +29,7 @@ from google.genai import types  # noqa: E402
 from mcp.client import Client  # noqa: E402
 
 from agent_evals.agent import DEFAULT_MAX_TURNS, run_task  # noqa: E402
+from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
 from agent_evals.trajectory import Trajectory  # noqa: E402
 from app.server import mcp  # noqa: E402
 
@@ -43,18 +45,24 @@ MODEL_RETRIES = types.HttpRetryOptions(attempts=5, initial_delay=2.0, max_delay=
 PREVIEW_CHARS = 400
 
 
-def load_tasks(path: pathlib.Path, only: str | None) -> list[dict]:
-    tasks = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    if only is not None:
-        tasks = [task for task in tasks if task["id"] == only]
-        if not tasks:
-            sys.exit(f"No task with id {only!r} in {path}")
+def select(path: pathlib.Path, task_id: str | None, category: str | None) -> list[Task]:
+    """The tasks to run, or exit with the reason there are none."""
+    try:
+        tasks = load_tasks(path)
+    except BadTasks as exc:
+        sys.exit(str(exc))
+    if task_id is not None:
+        tasks = [task for task in tasks if task.id == task_id]
+    if category is not None:
+        tasks = [task for task in tasks if task.category == category]
+    if not tasks:
+        sys.exit(f"No tasks in {path} match --task {task_id} --category {category}")
     return tasks
 
 
 def show(trajectory: Trajectory) -> None:
     """A transcript of one run, for reading in the terminal."""
-    print(f"\n=== {trajectory.task_id}  ({trajectory.model})")
+    print(f"\n=== {trajectory.task_id}  [{trajectory.task.get('category')}]  ({trajectory.model})")
     for step in trajectory.steps:
         if step["type"] == "user":
             print(f"USER   {step['text']}")
@@ -81,6 +89,7 @@ def show(trajectory: Trajectory) -> None:
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--task", help="run only the task with this id")
+    parser.add_argument("--category", choices=sorted(CATEGORIES), help="run only tasks in this category")
     parser.add_argument("--tasks", type=pathlib.Path, default=TASKS, help="tasks file (JSONL)")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
@@ -89,7 +98,7 @@ async def main() -> None:
     if not os.environ.get("GEMINI_API_KEY"):
         sys.exit("Set GEMINI_API_KEY first (https://aistudio.google.com/apikey).")
 
-    tasks = load_tasks(args.tasks, args.task)
+    tasks = select(args.tasks, args.task, args.category)
     RUNS.mkdir(exist_ok=True)
     out = RUNS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.jsonl"
 
@@ -99,7 +108,7 @@ async def main() -> None:
             # One at a time: simplest to read, and gentle on free-tier rate limits.
             for task in tasks:
                 trajectory = await run_task(
-                    task,
+                    task.as_dict(),
                     model_client=model_client,
                     model=args.model,
                     mcp_client=mcp_client,

@@ -14,6 +14,7 @@ export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier
 
 .venv/bin/python -m agent_evals.run                     # every task in tasks.jsonl
 .venv/bin/python -m agent_evals.run --task crissy-now   # one task
+.venv/bin/python -m agent_evals.run --category alias    # one category
 .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
 ```
 
@@ -30,7 +31,8 @@ Tasks run one after another. Each finished trajectory is appended to
 
 | file | what it does |
 |---|---|
-| `tasks.jsonl` | one task per line: `id`, `prompt` (the user's words), `notes` (what a good run looks like, for you and not the model) |
+| `tasks.jsonl` | one task per line: `id`, `category`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like) |
+| `tasks.py` | loads and checks `tasks.jsonl`; lists every bad line with its number |
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
@@ -42,6 +44,22 @@ run that fails partway still saves everything up to the failure.
 Model API responses that mean "busy" or "slow down" (408, 429, 5xx) are retried
 up to 5 times with backoff before the run counts as an `error`, so an `error`
 stop reason means the API stayed down, not that the agent did something wrong.
+
+## Task categories
+
+Each task has one `category`, the behavior it exercises:
+
+| category | the task is |
+|---|---|
+| `exact` | a spot by its canonical name |
+| `alias` | local slang or a short name the tool knows |
+| `fuzzy` | a misspelling; weak matches should make the agent ask |
+| `homonym` | a name shared by spots in different places; `near` decides |
+| `unresolved` | a name the tool can't place; say so or supply coordinates |
+| `coordinates` | the user gives a position rather than a name |
+| `multi_spot` | several spots in one question |
+| `open_ended` | the user doesn't name a spot; the agent has to pick |
+| `no_tool` | a wind-sports question that needs no forecast |
 
 ## Trajectory format
 
