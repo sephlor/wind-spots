@@ -87,9 +87,13 @@ class Trajectory:
                     total[key] += step["usage"].get(key) or 0
         return total
 
-    def to_json(self) -> str:
-        """One line of JSONL."""
+    def to_dict(self) -> dict:
+        """The record exactly as it is saved: JSON types only."""
         record = asdict(self)
         record["stop_reason"] = self.stop_reason.value if self.stop_reason else None
         record["usage"] = self.usage
-        return json.dumps(record, ensure_ascii=False)
+        return record
+
+    def to_json(self) -> str:
+        """One line of JSONL."""
+        return json.dumps(self.to_dict(), ensure_ascii=False)

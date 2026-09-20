@@ -25,7 +25,18 @@ through `call_tool`. Forecasts are fetched live from Open-Meteo, so the same
 task can get different numbers from one run to the next.
 
 Tasks run one after another. Each finished trajectory is appended to
-`agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript.
+`agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript,
+and the run ends with a summary table. HTTP request logs are hidden unless you
+pass `--verbose`.
+
+To read a run again, from the saved file:
+
+```bash
+.venv/bin/python -m agent_evals.show                           # latest run file
+.venv/bin/python -m agent_evals.show agent_evals/runs/X.jsonl
+.venv/bin/python -m agent_evals.show --task crissy-now --full  # whole tool results, indented
+.venv/bin/python -m agent_evals.show --summary                 # the table only
+```
 
 ## How the pieces fit
 
@@ -36,6 +47,7 @@ Tasks run one after another. Each finished trajectory is appended to
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
+| `show.py` | CLI: transcripts and a summary table from a saved run file |
 
 The loop ends when the model replies without calling a tool (`final_answer`),
 after `--max-turns` model calls (`max_turns`), or on an exception (`error`). A

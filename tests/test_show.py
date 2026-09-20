@@ -1,0 +1,53 @@
+import json
+
+from agent_evals.show import read_runs, summary, transcript
+from agent_evals.trajectory import StopReason, Trajectory
+
+
+def record(task_id="t1", category="exact", stop=StopReason.FINAL_ANSWER, result=None):
+    trajectory = Trajectory(task_id=task_id, task={"id": task_id, "category": category}, model="fake", system_prompt="sys")
+    trajectory.add_user("is crissy on?")
+    trajectory.add_model(None, [{"id": "call_0", "name": "get_wind_forecast", "args": {"spots": ["Crissy Field"]}}], {"input_tokens": 100, "output_tokens": 10})
+    trajectory.add_tool_result("call_0", "get_wind_forecast", False, result or {"forecasts": []}, 5)
+    trajectory.add_model("18 knots.", [], {"input_tokens": 200, "output_tokens": 20})
+    trajectory.stop_reason = stop
+    trajectory.duration_ms = 1500
+    return trajectory.to_dict()
+
+
+def test_a_transcript_shows_each_step_in_order():
+    lines = transcript(record()).splitlines()
+
+    assert lines == [
+        "=== t1  [exact]  (fake)",
+        "USER   is crissy on?",
+        'CALL   get_wind_forecast({"spots": ["Crissy Field"]})',
+        'RESULT {"forecasts": []}  [5 ms]',
+        "MODEL  18 knots.",
+        "--- final_answer, 1 tool call(s), 300 in / 30 out tokens, 1500 ms",
+    ]
+
+
+def test_long_results_are_cut_unless_full():
+    long = record(result={"text": "x" * 1000})
+
+    assert len(transcript(long).splitlines()[3]) < 500
+    assert "x" * 1000 in transcript(long, full=True)
+
+
+def test_the_summary_has_a_row_per_run_and_totals():
+    text = summary([record("a"), record("b", "alias", StopReason.ERROR)])
+    lines = text.splitlines()
+
+    assert lines[0].split() == ["task", "category", "stop", "calls", "in", "out", "sec"]
+    assert lines[1].split() == ["a", "exact", "final_answer", "1", "300", "30", "1.5"]
+    assert lines[2].split() == ["b", "alias", "error", "1", "300", "30", "1.5"]
+    assert lines[3] == "2 runs: 1 error, 1 final_answer; 600 in / 60 out tokens"
+
+
+def test_read_runs_reads_what_the_runner_writes(tmp_path):
+    saved = record()
+    path = tmp_path / "run.jsonl"
+    path.write_text(json.dumps(saved) + "\n\n")
+
+    assert read_runs(path) == [saved]
