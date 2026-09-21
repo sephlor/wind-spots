@@ -8,6 +8,9 @@ a Trajectory as it happens, so a run that fails halfway still leaves a record.
 
 Two boundaries, kept separate on purpose:
 
+- The model side is Gemini (google-genai). A 429 is read here rather than
+  retried blindly: a per-minute quota is waited out, a per-day quota ends the
+  run.
 - The model side is Gemini (google-genai). Its types are converted into plain
   dicts before they reach the Trajectory, so nothing outside this module
   depends on the provider.
@@ -16,9 +19,11 @@ Two boundaries, kept separate on purpose:
   every call goes through `call_tool`, the same path Claude or ChatGPT use.
 """
 
+import asyncio
+import re
 import time
 
-from google.genai import types
+from google.genai import errors, types
 from mcp.client import Client
 
 from agent_evals.trajectory import StopReason, Trajectory
@@ -29,6 +34,64 @@ SYSTEM_PROMPT = (
 )
 
 DEFAULT_MAX_TURNS = 6
+
+# How many times to wait out a per-minute quota before giving up on a task.
+QUOTA_WAITS = 3
+
+# A little longer than the wait the API asks for, so the window has really passed.
+QUOTA_WAIT_MARGIN = 1.0
+
+
+class DailyQuotaSpent(RuntimeError):
+    """The day's request quota is gone. Waiting will not help; stop running tasks."""
+
+
+def quota_violation(exc: errors.APIError) -> tuple[str | None, float | None]:
+    """The quota id and the retry delay a 429 carries, wherever they sit in the payload.
+
+    A 429 says which quota ran out only in a `quotaId` buried in the error
+    details, and the delay it suggests is meaningless for a per-day quota: the
+    same response carries values between 0s and a minute while the quota lasts
+    until the day rolls over.
+    """
+    quota_id: str | None = None
+    delay: float | None = None
+
+    def walk(node) -> None:
+        nonlocal quota_id, delay
+        if isinstance(node, dict):
+            if quota_id is None and isinstance(node.get("quotaId"), str):
+                quota_id = node["quotaId"]
+            if delay is None and isinstance(node.get("retryDelay"), str):
+                if match := re.fullmatch(r"(\d+(?:\.\d+)?)s", node["retryDelay"]):
+                    delay = float(match.group(1))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(exc.details)
+    return quota_id, delay
+
+
+async def generate(model_client, *, model, contents, config, sleep=asyncio.sleep):
+    """One model call, waiting out a per-minute quota but never a per-day one."""
+    for attempt in range(QUOTA_WAITS + 1):
+        try:
+            return await model_client.aio.models.generate_content(
+                model=model, contents=contents, config=config
+            )
+        except errors.ClientError as exc:
+            if exc.code != 429:
+                raise
+            quota_id, delay = quota_violation(exc)
+            if quota_id is not None and "PerDay" in quota_id:
+                raise DailyQuotaSpent(f"{quota_id}: {exc.message}") from exc
+            if attempt == QUOTA_WAITS or delay is None:
+                raise
+            await sleep(delay + QUOTA_WAIT_MARGIN)
+    raise AssertionError("unreachable")
 
 
 async def gemini_tools(mcp_client: Client) -> types.Tool:
@@ -87,6 +150,7 @@ async def run_task(
     mcp_client: Client,
     max_turns: int = DEFAULT_MAX_TURNS,
     system_prompt: str = SYSTEM_PROMPT,
+    sleep=asyncio.sleep,
 ) -> Trajectory:
     """Run one task to the end and return its trajectory. Never raises for a failed run."""
     trajectory = Trajectory(task_id=task["id"], task=task, model=model, system_prompt=system_prompt)
@@ -107,8 +171,8 @@ async def run_task(
         trajectory.add_user(task["prompt"])
 
         for _ in range(max_turns):
-            response = await model_client.aio.models.generate_content(
-                model=model, contents=contents, config=config
+            response = await generate(
+                model_client, model=model, contents=contents, config=config, sleep=sleep
             )
             if not response.candidates or response.candidates[0].content is None:
                 reason = response.candidates[0].finish_reason if response.candidates else "no candidates"
@@ -149,6 +213,9 @@ async def run_task(
         else:
             trajectory.stop_reason = StopReason.MAX_TURNS
 
+    except DailyQuotaSpent as exc:
+        trajectory.stop_reason = StopReason.QUOTA
+        trajectory.error = str(exc)
     except Exception as exc:  # noqa: BLE001 -- a failed run is still a result to keep
         trajectory.stop_reason = StopReason.ERROR
         trajectory.error = f"{type(exc).__name__}: {exc}"

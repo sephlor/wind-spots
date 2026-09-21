@@ -32,6 +32,7 @@ from mcp.client import Client  # noqa: E402
 from agent_evals.agent import DEFAULT_MAX_TURNS, run_task  # noqa: E402
 from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
 from agent_evals.show import summary, transcript  # noqa: E402
+from agent_evals.trajectory import StopReason  # noqa: E402
 from app.server import mcp  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -40,7 +41,13 @@ RUNS = HERE / "runs"
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
-MODEL_RETRIES = types.HttpRetryOptions(attempts=5, initial_delay=2.0, max_delay=30.0)
+# Overload and timeout responses say nothing about the agent, so the SDK retries
+# them with exponential backoff and jitter. 429 is left out on purpose: the
+# agent loop reads the quota a 429 names and decides whether waiting can help.
+MODEL_RETRIES = types.HttpRetryOptions(
+    attempts=5, initial_delay=2.0, max_delay=30.0, http_status_codes=[408, 500, 502, 503, 504]
+)
+
 
 def select(path: pathlib.Path, task_id: str | None, category: str | None) -> list[Task]:
     """The tasks to run, or exit with the reason there are none."""
@@ -94,9 +101,13 @@ async def main() -> None:
                 sink.flush()
                 records.append(trajectory.to_dict())
                 print("\n" + transcript(records[-1]))
+                if trajectory.stop_reason is StopReason.QUOTA:
+                    print(f"\nStopping: {trajectory.error}")
+                    print(f"{len(tasks) - len(records)} task(s) not run.")
+                    break
 
     print("\n" + summary(records))
-    print(f"\nSaved {len(tasks)} trajectories to {out.relative_to(HERE.parent)}")
+    print(f"\nSaved {len(records)} trajectories to {out.relative_to(HERE.parent)}")
 
 
 if __name__ == "__main__":

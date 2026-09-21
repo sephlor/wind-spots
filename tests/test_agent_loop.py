@@ -10,9 +10,10 @@ import pytest
 
 types = pytest.importorskip("google.genai.types")
 
+from google.genai import errors  # noqa: E402
 from mcp.client import Client  # noqa: E402
 
-from agent_evals.agent import run_task, tool_payload  # noqa: E402
+from agent_evals.agent import QUOTA_WAITS, quota_violation, run_task, tool_payload  # noqa: E402
 from agent_evals.trajectory import StopReason  # noqa: E402
 from app.server import mcp  # noqa: E402
 
@@ -133,3 +134,95 @@ def test_tool_payload_wraps_non_object_results():
         content = [type("Block", (), {"type": "text", "text": "hi"})()]
 
     assert tool_payload(Result()) == (False, {"result": "hi"})
+
+
+def quota_error(quota_id, retry_delay="20s"):
+    return errors.ClientError(
+        429,
+        {
+            "error": {
+                "code": 429,
+                "message": "You exceeded your current quota.",
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [
+                    {
+                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                        "violations": [{"quotaId": quota_id, "quotaValue": "20"}],
+                    },
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry_delay},
+                ],
+            }
+        },
+    )
+
+
+class FailingGemini(FakeGemini):
+    """Raises the given exceptions in order, then falls back to the scripted responses."""
+
+    def __init__(self, failures, responses=()):
+        super().__init__(responses)
+        self._failures = list(failures)
+
+    async def generate_content(self, *, model, contents, config):
+        if self._failures:
+            self.requests.append({"contents": list(contents), "config": config})
+            raise self._failures.pop(0)
+        return await super().generate_content(model=model, contents=contents, config=config)
+
+
+def run_with_sleep(fake):
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    async def go():
+        async with Client(mcp) as client:
+            return await run_task(
+                {"id": "t1", "prompt": "wind?"},
+                model_client=fake,
+                model="fake",
+                mcp_client=client,
+                sleep=sleep,
+            )
+
+    return asyncio.run(go()), slept
+
+
+def test_a_per_day_quota_stops_the_task_without_waiting():
+    fake = FailingGemini([quota_error("GenerateRequestsPerDayPerProjectPerModel-FreeTier")])
+
+    trajectory, slept = run_with_sleep(fake)
+
+    assert trajectory.stop_reason is StopReason.QUOTA
+    assert "PerDay" in trajectory.error
+    assert slept == []
+    assert len(fake.requests) == 1
+
+
+def test_a_per_minute_quota_is_waited_out_and_the_task_continues():
+    fake = FailingGemini(
+        [quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "20s")],
+        [reply(types.Part(text="light and variable"))],
+    )
+
+    trajectory, slept = run_with_sleep(fake)
+
+    assert trajectory.stop_reason is StopReason.FINAL_ANSWER
+    assert slept == [21.0]
+
+
+def test_a_per_minute_quota_that_never_clears_ends_as_an_error():
+    fake = FailingGemini([quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier")] * 9)
+
+    trajectory, slept = run_with_sleep(fake)
+
+    assert trajectory.stop_reason is StopReason.ERROR
+    assert "429" in trajectory.error
+    assert len(slept) == QUOTA_WAITS
+    assert len(fake.requests) == QUOTA_WAITS + 1
+
+
+def test_quota_violation_reads_the_id_and_delay_from_anywhere_in_the_payload():
+    assert quota_violation(quota_error("SomeQuota-FreeTier", "7.5s")) == ("SomeQuota-FreeTier", 7.5)
+    assert quota_violation(errors.ClientError(429, {"error": {"message": "no details"}})) == (None, None)

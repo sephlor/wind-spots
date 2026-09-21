@@ -53,9 +53,16 @@ The loop ends when the model replies without calling a tool (`final_answer`),
 after `--max-turns` model calls (`max_turns`), or on an exception (`error`). A
 run that fails partway still saves everything up to the failure.
 
-Model API responses that mean "busy" or "slow down" (408, 429, 5xx) are retried
-up to 5 times with backoff before the run counts as an `error`, so an `error`
-stop reason means the API stayed down, not that the agent did something wrong.
+Responses that mean "busy" (408, 5xx) are retried up to 5 times with backoff
+before a run counts as an `error`, so an `error` stop reason means the API
+stayed down, not that the agent did something wrong.
+
+A 429 is two different situations wearing one status code, and the only place
+the response says which is a `quotaId` inside the error details. A per-minute
+quota is waited out, for the delay the response asks for, up to three times. A
+per-day quota can't be waited out in any useful sense, so that run ends with
+the `quota` stop reason, the remaining tasks don't run, and everything already
+saved is kept.
 
 ## Task categories
 

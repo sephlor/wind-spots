@@ -32,6 +32,7 @@ class StopReason(str, Enum):
     FINAL_ANSWER = "final_answer"  # the model replied without calling a tool
     MAX_TURNS = "max_turns"        # it was still calling tools when we cut it off
     ERROR = "error"                # the model API or the harness raised
+    QUOTA = "quota"                # the day's model quota is spent; nothing more will run
 
 
 @dataclass
