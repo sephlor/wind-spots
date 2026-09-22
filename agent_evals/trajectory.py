@@ -42,6 +42,9 @@ class Trajectory:
     task: dict
     model: str
     system_prompt: str
+    # Which run of this task this is. The same task can end differently from one
+    # run to the next, so a single run is an anecdote.
+    sample: int = 1
     trajectory_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     started_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")

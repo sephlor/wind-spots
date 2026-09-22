@@ -15,6 +15,14 @@ def record(task_id="t1", category="exact", stop=StopReason.FINAL_ANSWER, result=
     return trajectory.to_dict()
 
 
+def test_a_second_sample_is_numbered_in_its_transcript():
+    numbered = record()
+    numbered["sample"] = 2
+
+    assert transcript(numbered).splitlines()[0].startswith("=== t1  #2  [exact]")
+    assert transcript(record()).splitlines()[0].startswith("=== t1  [exact]")
+
+
 def test_a_transcript_shows_each_step_in_order():
     lines = transcript(record()).splitlines()
 
@@ -39,9 +47,9 @@ def test_the_summary_has_a_row_per_run_and_totals():
     text = summary([record("a"), record("b", "alias", StopReason.ERROR)])
     lines = text.splitlines()
 
-    assert lines[0].split() == ["task", "category", "stop", "calls", "in", "out", "sec"]
-    assert lines[1].split() == ["a", "exact", "final_answer", "1", "300", "30", "1.5"]
-    assert lines[2].split() == ["b", "alias", "error", "1", "300", "30", "1.5"]
+    assert lines[0].split() == ["task", "sample", "category", "stop", "calls", "in", "out", "sec"]
+    assert lines[1].split() == ["a", "1", "exact", "final_answer", "1", "300", "30", "1.5"]
+    assert lines[2].split() == ["b", "1", "alias", "error", "1", "300", "30", "1.5"]
     assert lines[3] == "2 runs: 1 error, 1 final_answer; 600 in / 60 out tokens"
 
 

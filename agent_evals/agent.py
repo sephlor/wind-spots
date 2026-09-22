@@ -219,10 +219,13 @@ async def run_task(
     max_turns: int = DEFAULT_MAX_TURNS,
     max_user_turns: int = DEFAULT_MAX_USER_TURNS,  # 0 turns the stand-in user off
     system_prompt: str = SYSTEM_PROMPT,
+    sample: int = 1,
     sleep=asyncio.sleep,
 ) -> Trajectory:
     """Run one task to the end and return its trajectory. Never raises for a failed run."""
-    trajectory = Trajectory(task_id=task["id"], task=task, model=model, system_prompt=system_prompt)
+    trajectory = Trajectory(
+        task_id=task["id"], task=task, model=model, system_prompt=system_prompt, sample=sample
+    )
     started = time.monotonic()
 
     try:

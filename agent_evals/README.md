@@ -15,6 +15,7 @@ export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier
 .venv/bin/python -m agent_evals.run                     # every task in tasks.jsonl
 .venv/bin/python -m agent_evals.run --task crissy-now   # one task
 .venv/bin/python -m agent_evals.run --category alias    # one category
+.venv/bin/python -m agent_evals.run --samples 3         # every task three times
 .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
 ```
 
@@ -23,6 +24,12 @@ server object directly, with no port and nothing to start. The model sees the
 tool exactly as a remote client does, from `list_tools`, and every call goes
 through `call_tool`. Forecasts are fetched live from Open-Meteo, so the same
 task can get different numbers from one run to the next.
+
+The same task doesn't always go the same way: the model may fix a typo one
+time and pass it through the next. `--samples N` runs every task N times, N
+passes over the whole set rather than N runs of each task in turn, so an
+interrupted run still covers every task. Each trajectory records which
+`sample` it came from.
 
 Tasks run one after another. Each finished trajectory is appended to
 `agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript,

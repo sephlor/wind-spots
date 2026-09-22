@@ -4,6 +4,7 @@
     .venv/bin/python -m agent_evals.run --task crissy-now    # one task
     .venv/bin/python -m agent_evals.run --category alias     # one category
     .venv/bin/python -m agent_evals.run --user-turns 0       # no stand-in user
+    .venv/bin/python -m agent_evals.run --samples 3          # every task three times
     .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
 
 Needs GEMINI_API_KEY (from https://aistudio.google.com/apikey). The MCP server
@@ -71,6 +72,7 @@ async def main() -> None:
     parser.add_argument("--category", choices=sorted(CATEGORIES), help="run only tasks in this category")
     parser.add_argument("--tasks", type=pathlib.Path, default=TASKS, help="tasks file (JSONL)")
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--samples", type=int, default=1, help="how many times to run each task")
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
     parser.add_argument(
         "--user-turns",
@@ -96,23 +98,30 @@ async def main() -> None:
     async with Client(mcp) as mcp_client:
         with out.open("a") as sink:
             # One at a time: simplest to read, and gentle on free-tier rate limits.
-            for task in tasks:
-                trajectory = await run_task(
-                    task.as_dict(),
-                    model_client=model_client,
-                    model=args.model,
-                    mcp_client=mcp_client,
-                    max_turns=args.max_turns,
-                    max_user_turns=args.user_turns,
-                )
-                sink.write(trajectory.to_json() + "\n")
-                sink.flush()
-                records.append(trajectory.to_dict())
-                print("\n" + transcript(records[-1]))
-                if trajectory.stop_reason is StopReason.QUOTA:
-                    print(f"\nStopping: {trajectory.error}")
-                    print(f"{len(tasks) - len(records)} task(s) not run.")
-                    break
+            # Samples are the outer loop, so an interrupted run leaves one full
+            # pass over the task set rather than part of every task.
+            for sample in range(1, args.samples + 1):
+                for task in tasks:
+                    trajectory = await run_task(
+                        task.as_dict(),
+                        model_client=model_client,
+                        model=args.model,
+                        mcp_client=mcp_client,
+                        max_turns=args.max_turns,
+                        max_user_turns=args.user_turns,
+                        sample=sample,
+                    )
+                    sink.write(trajectory.to_json() + "\n")
+                    sink.flush()
+                    records.append(trajectory.to_dict())
+                    print("\n" + transcript(records[-1]))
+                    if trajectory.stop_reason is StopReason.QUOTA:
+                        print(f"\nStopping: {trajectory.error}")
+                        print(f"{len(tasks) * args.samples - len(records)} run(s) not started.")
+                        break
+                else:
+                    continue
+                break
 
     print("\n" + summary(records))
     print(f"\nSaved {len(records)} trajectories to {out.relative_to(HERE.parent)}")
