@@ -38,4 +38,4 @@ def test_to_json_is_one_line_with_plain_values():
     assert "\n" not in line
     assert record["stop_reason"] == "final_answer"
     assert record["usage"] == {"input_tokens": 0, "output_tokens": 0}
-    assert record["steps"] == [{"type": "user", "text": "hi"}]
+    assert record["steps"] == [{"type": "user", "text": "hi", "simulated": False}]

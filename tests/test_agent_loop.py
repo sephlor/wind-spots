@@ -49,15 +49,16 @@ class FakeGemini:
         return self._responses.pop(0)
 
 
-def run(fake, max_turns=6):
+def run(fake, max_turns=6, max_user_turns=0, task=None):
     async def go():
         async with Client(mcp) as client:
             return await run_task(
-                {"id": "t1", "prompt": f"wind at {UNKNOWN}?"},
+                task or {"id": "t1", "prompt": f"wind at {UNKNOWN}?"},
                 model_client=fake,
                 model="fake",
                 mcp_client=client,
                 max_turns=max_turns,
+                max_user_turns=max_user_turns,
             )
 
     return asyncio.run(go())
@@ -124,7 +125,7 @@ def test_a_model_api_failure_is_recorded_not_raised():
 
     assert trajectory.stop_reason is StopReason.ERROR
     assert "script ran out" in trajectory.error
-    assert trajectory.steps == [{"type": "user", "text": f"wind at {UNKNOWN}?"}]
+    assert trajectory.steps == [{"type": "user", "text": f"wind at {UNKNOWN}?", "simulated": False}]
 
 
 def test_tool_payload_wraps_non_object_results():
@@ -183,6 +184,7 @@ def run_with_sleep(fake):
                 model_client=fake,
                 model="fake",
                 mcp_client=client,
+                max_user_turns=0,
                 sleep=sleep,
             )
 
@@ -226,3 +228,63 @@ def test_a_per_minute_quota_that_never_clears_ends_as_an_error():
 def test_quota_violation_reads_the_id_and_delay_from_anywhere_in_the_payload():
     assert quota_violation(quota_error("SomeQuota-FreeTier", "7.5s")) == ("SomeQuota-FreeTier", 7.5)
     assert quota_violation(errors.ClientError(429, {"error": {"message": "no details"}})) == (None, None)
+
+
+TASK_WITH_CONTEXT = {
+    "id": "t2",
+    "prompt": "how's Long Beach?",
+    "user_context": "You are in Brooklyn and mean the Long Beach in New York.",
+}
+
+
+def test_the_stand_in_user_answers_a_question_and_the_agent_carries_on():
+    fake = FakeGemini(
+        [
+            reply(types.Part(text="Which Long Beach do you mean?")),
+            reply(types.Part(text="I'm in Brooklyn, the New York one.")),  # the stand-in user
+            reply(call("get_wind_forecast", spots=["Long Beach"])),
+            reply(types.Part(text="Long Beach NY is light today.")),
+            reply(types.Part(text="DONE")),  # the stand-in user again
+        ]
+    )
+
+    trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
+
+    assert [(step["type"], step.get("simulated")) for step in trajectory.steps] == [
+        ("user", False),
+        ("model", None),
+        ("user", True),
+        ("model", None),
+        ("tool_result", None),
+        ("model", None),
+    ]
+    assert trajectory.steps[2]["text"] == "I'm in Brooklyn, the New York one."
+    assert trajectory.final_answer == "Long Beach NY is light today."
+    assert trajectory.stop_reason is StopReason.FINAL_ANSWER
+
+
+def test_a_conversation_that_keeps_going_stops_at_max_user_turns():
+    fake = FakeGemini([reply(types.Part(text="Which one?")), reply(types.Part(text="the NY one"))] * 4)
+
+    trajectory = run(fake, max_turns=8, max_user_turns=2, task=TASK_WITH_CONTEXT)
+
+    assert trajectory.stop_reason is StopReason.MAX_USER_TURNS
+    assert len([step for step in trajectory.steps if step.get("simulated")]) == 2
+
+
+def test_the_stand_in_user_is_shown_the_words_only_and_what_it_knows():
+    fake = FakeGemini(
+        [
+            reply(call("get_wind_forecast", spots=["Long Beach"])),
+            reply(types.Part(text="Which Long Beach?")),
+            reply(types.Part(text="DONE")),
+        ]
+    )
+
+    run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
+
+    prompt = fake.requests[-1]["contents"][0].parts[0].text
+    assert "You are in Brooklyn" in prompt
+    assert "Assistant: Which Long Beach?" in prompt
+    assert "get_wind_forecast" not in prompt
+    assert fake.requests[-1]["config"].tools is None

@@ -11,7 +11,7 @@ types into these steps, so the record doesn't depend on which model ran.
 Steps are plain dicts rather than classes so the JSON stays flat and easy to
 read by eye. Three kinds, each with a "type":
 
-    {"type": "user", "text": "..."}
+    {"type": "user", "text": "...", "simulated": false}
     {"type": "model", "text": "..." | null,
      "tool_calls": [{"id": "call_0", "name": "...", "args": {...}}],
      "usage": {"input_tokens": 0, "output_tokens": 0}}
@@ -31,6 +31,7 @@ class StopReason(str, Enum):
 
     FINAL_ANSWER = "final_answer"  # the model replied without calling a tool
     MAX_TURNS = "max_turns"        # it was still calling tools when we cut it off
+    MAX_USER_TURNS = "max_user_turns"  # the conversation was still going when we cut it off
     ERROR = "error"                # the model API or the harness raised
     QUOTA = "quota"                # the day's model quota is spent; nothing more will run
 
@@ -51,8 +52,9 @@ class Trajectory:
     error: str | None = None
     duration_ms: int | None = None
 
-    def add_user(self, text: str) -> None:
-        self.steps.append({"type": "user", "text": text})
+    def add_user(self, text: str, simulated: bool = False) -> None:
+        """The task's own prompt, or a reply from the stand-in user (`simulated`)."""
+        self.steps.append({"type": "user", "text": text, "simulated": simulated})
 
     def add_model(self, text: str | None, tool_calls: list[dict], usage: dict) -> None:
         self.steps.append(

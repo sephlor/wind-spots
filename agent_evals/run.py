@@ -3,6 +3,7 @@
     .venv/bin/python -m agent_evals.run                      # every task in tasks.jsonl
     .venv/bin/python -m agent_evals.run --task crissy-now    # one task
     .venv/bin/python -m agent_evals.run --category alias     # one category
+    .venv/bin/python -m agent_evals.run --user-turns 0       # no stand-in user
     .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
 
 Needs GEMINI_API_KEY (from https://aistudio.google.com/apikey). The MCP server
@@ -29,7 +30,7 @@ from google import genai  # noqa: E402
 from google.genai import types  # noqa: E402
 from mcp.client import Client  # noqa: E402
 
-from agent_evals.agent import DEFAULT_MAX_TURNS, run_task  # noqa: E402
+from agent_evals.agent import DEFAULT_MAX_TURNS, DEFAULT_MAX_USER_TURNS, run_task  # noqa: E402
 from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
 from agent_evals.show import summary, transcript  # noqa: E402
 from agent_evals.trajectory import StopReason  # noqa: E402
@@ -71,6 +72,12 @@ async def main() -> None:
     parser.add_argument("--tasks", type=pathlib.Path, default=TASKS, help="tasks file (JSONL)")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
+    parser.add_argument(
+        "--user-turns",
+        type=int,
+        default=DEFAULT_MAX_USER_TURNS,
+        help="how many times the stand-in user may reply (0 for one question and one answer)",
+    )
     parser.add_argument("--verbose", action="store_true", help="also log every HTTP request, retries included")
     args = parser.parse_args()
 
@@ -96,6 +103,7 @@ async def main() -> None:
                     model=args.model,
                     mcp_client=mcp_client,
                     max_turns=args.max_turns,
+                    max_user_turns=args.user_turns,
                 )
                 sink.write(trajectory.to_json() + "\n")
                 sink.flush()

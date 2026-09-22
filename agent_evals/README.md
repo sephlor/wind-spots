@@ -42,16 +42,26 @@ To read a run again, from the saved file:
 
 | file | what it does |
 |---|---|
-| `tasks.jsonl` | one task per line: `id`, `category`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like) |
+| `tasks.jsonl` | one task per line: `id`, `category`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like), and optionally `user_context` (what this user knows but hasn't said) |
 | `tasks.py` | loads and checks `tasks.jsonl`; lists every bad line with its number |
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
 
-The loop ends when the model replies without calling a tool (`final_answer`),
-after `--max-turns` model calls (`max_turns`), or on an exception (`error`). A
-run that fails partway still saves everything up to the failure.
+Runs are conversations, not single questions. Whenever the agent speaks without
+calling a tool, a stand-in user — the same model, given the task's
+`user_context` and the words said so far — either replies or walks away
+satisfied. Without it, an agent that asks "which Long Beach did you mean?"
+can't be told apart from one that answers, and a reply of "want me to check
+tomorrow?" looks like a finished answer. In a transcript, `USER*` marks the
+stand-in user; `USER` is the task's own prompt.
+
+A run ends when the stand-in user is satisfied (`final_answer`), when the
+conversation reaches `--user-turns` replies (`max_user_turns`), after
+`--max-turns` model calls (`max_turns`), or on an exception (`error`). Pass
+`--user-turns 0` for one question and one answer. A run that fails partway
+still saves everything up to the failure.
 
 Responses that mean "busy" (408, 5xx) are retried up to 5 times with backoff
 before a run counts as an `error`, so an `error` stop reason means the API

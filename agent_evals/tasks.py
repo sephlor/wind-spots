@@ -10,6 +10,11 @@ One JSON object per line of tasks.jsonl:
 what a good run looks like, for whoever reads the trajectory. `category` says
 which behavior the task exercises, so runs can be compared category by
 category.
+
+`user_context` is optional and holds what this user knows but hasn't said yet:
+where they are, which spot they meant, what they actually want. It is what the
+stand-in user answers follow-up questions from, and it never reaches the agent
+unless the agent asks.
 """
 
 import json
@@ -28,7 +33,9 @@ CATEGORIES = {
     "no_tool": "a wind-sports question that needs no forecast",
 }
 
-FIELDS = {"id", "category", "prompt", "notes"}
+REQUIRED = {"id", "category", "prompt", "notes"}
+
+OPTIONAL = {"user_context"}
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,7 @@ class Task:
     category: str
     prompt: str
     notes: str
+    user_context: str = ""
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -58,11 +66,11 @@ def parse_task(line: str) -> Task:
         raise ValueError(f"invalid JSON ({exc.msg})") from None
     if not isinstance(raw, dict):
         raise ValueError("not a JSON object")
-    if missing := FIELDS - raw.keys():
+    if missing := REQUIRED - raw.keys():
         raise ValueError(f"missing {', '.join(sorted(missing))}")
-    if unknown := raw.keys() - FIELDS:
+    if unknown := raw.keys() - REQUIRED - OPTIONAL:
         raise ValueError(f"unknown field {', '.join(sorted(unknown))}")
-    for name in FIELDS:
+    for name in raw:
         if not isinstance(raw[name], str) or not raw[name].strip():
             raise ValueError(f"{name} must be a non-empty string")
     if raw["category"] not in CATEGORIES:

@@ -1,9 +1,17 @@
 """The agent loop: a model, the MCP server's tools, and a task.
 
     user prompt -> model -> tool call? -> MCP server -> tool result -> model -> ...
+                     ^                                                      |
+                     +------------------ stand-in user ---------------------+
 
-The loop ends when the model answers without calling a tool, when it has used
-up `max_turns` model calls, or when something raises. Every step is recorded in
+Whenever the model speaks without calling a tool, a stand-in user reads the
+conversation and either replies or walks away satisfied. That is what makes a
+run a conversation rather than one question: an agent that asks "which Long
+Beach did you mean?" gets an answer and has to do something with it.
+
+The loop ends when the stand-in user is satisfied, when the conversation
+reaches `max_user_turns`, when the run has used up `max_turns` model calls, or
+when something raises. Every step is recorded in
 a Trajectory as it happens, so a run that fails halfway still leaves a record.
 
 Two boundaries, kept separate on purpose:
@@ -33,7 +41,24 @@ SYSTEM_PROMPT = (
     "to ride. Use the tools you have. Keep replies short."
 )
 
-DEFAULT_MAX_TURNS = 6
+# Model calls per run. A conversation that goes a few turns needs several.
+DEFAULT_MAX_TURNS = 10
+
+# How many times the stand-in user will answer before the conversation is cut off.
+DEFAULT_MAX_USER_TURNS = 3
+
+# What the stand-in user says when it has what it wanted.
+DONE = "DONE"
+
+USER_SYSTEM_PROMPT = (
+    "You are a person asking a wind-forecast assistant about riding conditions. "
+    "Stay in character and keep replies to a sentence or two, the way someone "
+    f"types on a phone. Reply with exactly {DONE} and nothing else once the "
+    "assistant has answered what you asked, or once it is clear it cannot. "
+    "Answer its questions only from what you know; never invent a spot, a "
+    "location or a plan you were not given, and never mention that you are "
+    "playing a part."
+)
 
 # How many times to wait out a per-minute quota before giving up on a task.
 QUOTA_WAITS = 3
@@ -142,6 +167,49 @@ def _usage(response) -> dict:
     }
 
 
+def _text(response) -> str:
+    """The words in a response, leaving out any thinking."""
+    parts = response.candidates[0].content.parts if response.candidates else None
+    return "".join(part.text for part in parts or [] if part.text and not part.thought).strip()
+
+
+async def next_user_message(
+    trajectory: Trajectory, *, model_client, model: str, sleep=asyncio.sleep
+) -> str | None:
+    """What the stand-in user says next, or None once it has what it came for.
+
+    It sees the conversation as a person would: the words said on both sides,
+    no tool calls and no tool results. What it knows beyond its opening line is
+    the task's `user_context`.
+    """
+    said = [
+        f"{'You' if step['type'] == 'user' else 'Assistant'}: {step['text'].strip()}"
+        for step in trajectory.steps
+        if step["type"] in ("user", "model") and step.get("text")
+    ]
+    context = trajectory.task.get("user_context") or "Nothing beyond what you already said."
+    prompt = "\n".join(
+        [
+            "What you know:",
+            context,
+            "",
+            "The conversation so far:",
+            *said,
+            "",
+            f"Your next message, or {DONE}:",
+        ]
+    )
+    response = await generate(
+        model_client,
+        model=model,
+        contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
+        config=types.GenerateContentConfig(system_instruction=USER_SYSTEM_PROMPT),
+        sleep=sleep,
+    )
+    reply = _text(response)
+    return None if not reply or reply.upper().startswith(DONE) else reply
+
+
 async def run_task(
     task: dict,
     *,
@@ -149,6 +217,7 @@ async def run_task(
     model: str,
     mcp_client: Client,
     max_turns: int = DEFAULT_MAX_TURNS,
+    max_user_turns: int = DEFAULT_MAX_USER_TURNS,  # 0 turns the stand-in user off
     system_prompt: str = SYSTEM_PROMPT,
     sleep=asyncio.sleep,
 ) -> Trajectory:
@@ -169,6 +238,7 @@ async def run_task(
         # it needs back on every call.
         contents = [types.Content(role="user", parts=[types.Part(text=task["prompt"])])]
         trajectory.add_user(task["prompt"])
+        user_turns = 0
 
         for _ in range(max_turns):
             response = await generate(
@@ -195,9 +265,26 @@ async def run_task(
             )
 
             if not calls:
+                # Nothing to run, so the agent is talking to the user: either
+                # answering or asking. The stand-in user decides which.
                 trajectory.final_answer = text
-                trajectory.stop_reason = StopReason.FINAL_ANSWER
-                break
+                if max_user_turns == 0:
+                    # No stand-in user: one question, one answer.
+                    trajectory.stop_reason = StopReason.FINAL_ANSWER
+                    break
+                if user_turns >= max_user_turns:
+                    trajectory.stop_reason = StopReason.MAX_USER_TURNS
+                    break
+                reply = await next_user_message(
+                    trajectory, model_client=model_client, model=model, sleep=sleep
+                )
+                if reply is None:
+                    trajectory.stop_reason = StopReason.FINAL_ANSWER
+                    break
+                user_turns += 1
+                trajectory.add_user(reply, simulated=True)
+                contents.append(types.Content(role="user", parts=[types.Part(text=reply)]))
+                continue
 
             replies = []
             for call_id, call in zip(call_ids, calls):

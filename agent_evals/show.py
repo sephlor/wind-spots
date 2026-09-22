@@ -29,7 +29,8 @@ def transcript(record: dict, full: bool = False) -> str:
     lines = [f"=== {record['task_id']}  [{category}]  ({record['model']})"]
     for step in record["steps"]:
         if step["type"] == "user":
-            lines.append(f"USER   {step['text']}")
+            # A star marks a reply from the stand-in user rather than the task's prompt.
+            lines.append(f"USER{'*' if step.get('simulated') else ' '}  {step['text']}")
         elif step["type"] == "model":
             if step["text"]:
                 lines.append(f"MODEL  {step['text'].strip()}")
