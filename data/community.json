@@ -6320,7 +6320,11 @@
     "lat": 24.5519783,
     "lon": -81.7687296,
     "slug": "smathers-beach",
-    "aliases": [],
+    "aliases": [
+      "key west",
+      "key west florida",
+      "smathers"
+    ],
     "region": {
       "country": "US",
       "state": "FL",

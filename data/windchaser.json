@@ -4826,9 +4826,7 @@
     "lat": 18.7173,
     "lon": -87.7065,
     "slug": "mahahual",
-    "aliases": [
-      "cabarete"
-    ],
+    "aliases": [],
     "region": {
       "country": "MX",
       "state": null,
@@ -26568,7 +26566,10 @@
     "lat": 8.243037,
     "lon": 79.738229,
     "slug": "kalpitiya",
-    "aliases": [],
+    "aliases": [
+      "kalpitiya lagoon",
+      "kalpitiya sri lanka"
+    ],
     "region": {
       "country": "LK",
       "state": null,
@@ -30515,7 +30516,11 @@
     "lat": -20.472166,
     "lon": 57.303467,
     "slug": "le-morne",
-    "aliases": [],
+    "aliases": [
+      "le morne mauritius",
+      "le morne brabant",
+      "one eye"
+    ],
     "region": {
       "country": "MU",
       "state": null,
@@ -34710,7 +34715,11 @@
     "lat": 11.963489,
     "lon": 121.936499,
     "slug": "boracay",
-    "aliases": [],
+    "aliases": [
+      "bulabog",
+      "bulabog beach",
+      "boracay philippines"
+    ],
     "region": {
       "country": "PH",
       "state": null,
@@ -43143,7 +43152,11 @@
     "lat": 35.22,
     "lon": -75.53,
     "slug": "cape-hatteras",
-    "aliases": [],
+    "aliases": [
+      "hatteras",
+      "hatteras nc",
+      "cape hatteras north carolina"
+    ],
     "region": {
       "country": "US",
       "state": null,
@@ -43572,7 +43585,10 @@
     "lon": -73.9828,
     "slug": "sandy-hook",
     "aliases": [
-      "sandy hook fishing beach"
+      "sandy hook fishing beach",
+      "sandy hook nj",
+      "sandy hook new jersey",
+      "jersey shore"
     ],
     "region": {
       "country": "US",
@@ -48617,7 +48633,11 @@
     "lat": 10.971897,
     "lon": 108.377545,
     "slug": "mui-ne",
-    "aliases": [],
+    "aliases": [
+      "muine",
+      "mui ne vietnam",
+      "mui ne beach"
+    ],
     "region": {
       "country": "VN",
       "state": null,
