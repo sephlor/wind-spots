@@ -175,8 +175,11 @@ def _text(response) -> str:
 
 async def next_user_message(
     trajectory: Trajectory, *, model_client, model: str, sleep=asyncio.sleep
-) -> str | None:
-    """What the stand-in user says next, or None once it has what it came for.
+) -> tuple[str | None, bool]:
+    """What the stand-in user says next, and whether that is their last word.
+
+    `(None, True)` when they are satisfied, `(text, True)` when they said
+    something and signed off in the same breath, `(text, False)` otherwise.
 
     It sees the conversation as a person would: the words said on both sides,
     no tool calls and no tool results. What it knows beyond its opening line is
@@ -207,7 +210,13 @@ async def next_user_message(
         sleep=sleep,
     )
     reply = _text(response)
-    return None if not reply or reply.upper().startswith(DONE) else reply
+    # It often ends a real message with the sign-off rather than sending it
+    # alone: "is that enough for a 12m? DONE". That last question deserves an
+    # answer, so the message goes through without the sign-off in it.
+    without_sign_off = re.sub(rf"\s*\b{DONE}\b[.!]*\s*$", "", reply, flags=re.IGNORECASE).strip()
+    if not without_sign_off or reply.upper().startswith(DONE):
+        return None, True
+    return without_sign_off, without_sign_off != reply
 
 
 async def run_task(
@@ -242,6 +251,7 @@ async def run_task(
         contents = [types.Content(role="user", parts=[types.Part(text=task["prompt"])])]
         trajectory.add_user(task["prompt"])
         user_turns = 0
+        user_signed_off = False
 
         for _ in range(max_turns):
             response = await generate(
@@ -271,6 +281,10 @@ async def run_task(
                 # Nothing to run, so the agent is talking to the user: either
                 # answering or asking. The stand-in user decides which.
                 trajectory.final_answer = text
+                if user_signed_off:
+                    # They had the last word already; this reply answers it.
+                    trajectory.stop_reason = StopReason.FINAL_ANSWER
+                    break
                 if max_user_turns == 0:
                     # No stand-in user: one question, one answer.
                     trajectory.stop_reason = StopReason.FINAL_ANSWER
@@ -278,7 +292,7 @@ async def run_task(
                 if user_turns >= max_user_turns:
                     trajectory.stop_reason = StopReason.MAX_USER_TURNS
                     break
-                reply = await next_user_message(
+                reply, user_signed_off = await next_user_message(
                     trajectory, model_client=model_client, model=model, sleep=sleep
                 )
                 if reply is None:

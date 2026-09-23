@@ -288,3 +288,32 @@ def test_the_stand_in_user_is_shown_the_words_only_and_what_it_knows():
     assert "Assistant: Which Long Beach?" in prompt
     assert "get_wind_forecast" not in prompt
     assert fake.requests[-1]["config"].tools is None
+
+
+def test_a_sign_off_at_the_end_of_a_message_still_gets_an_answer():
+    fake = FakeGemini(
+        [
+            reply(types.Part(text="Gusts to 14 knots at 6pm.")),
+            reply(types.Part(text="Is that enough for a 12m kite? DONE")),  # the stand-in user
+            reply(types.Part(text="Marginal on a twin tip.")),
+        ]
+    )
+
+    trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
+
+    assert trajectory.steps[2]["text"] == "Is that enough for a 12m kite?"
+    assert trajectory.final_answer == "Marginal on a twin tip."
+    assert trajectory.stop_reason is StopReason.FINAL_ANSWER
+    # The conversation ends there: the stand-in user is not asked again.
+    assert len(fake.requests) == 3
+
+
+def test_a_sign_off_on_its_own_ends_the_conversation():
+    fake = FakeGemini(
+        [reply(types.Part(text="Gusts to 14 knots.")), reply(types.Part(text="done."))]
+    )
+
+    trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
+
+    assert [step["type"] for step in trajectory.steps] == ["user", "model"]
+    assert trajectory.stop_reason is StopReason.FINAL_ANSWER
