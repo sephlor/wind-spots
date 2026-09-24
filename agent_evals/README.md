@@ -45,6 +45,25 @@ To read a run again, from the saved file:
 .venv/bin/python -m agent_evals.show --summary                 # the table only
 ```
 
+Or in a browser, where a run file is a table you can filter and sort, and a
+click on a row opens that trajectory with its tool results folded. To read two
+side by side, press L on one row and R on another, then Compare. The two can
+come from different run files, so the same task can be compared across
+samples, models or days. Drag the handle under the table, or the one between
+the two sides, to resize them; double-click a handle to reset it:
+
+```bash
+.venv/bin/python -m agent_evals.viewer                         # opens http://127.0.0.1:8765
+.venv/bin/python -m agent_evals.viewer --port 0                # any free port
+.venv/bin/python -m agent_evals.viewer --no-browser            # print the address only
+```
+
+Each run file in the dropdown is labeled with when it started, the model, how
+many tasks and samples it covers, and any runs that ended in `error`, `quota`
+or `max_turns`.
+
+It uses the standard library only and listens on localhost only.
+
 ## How the pieces fit
 
 | file | what it does |
@@ -55,6 +74,7 @@ To read a run again, from the saved file:
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
+| `viewer.py`, `viewer.html` | a local web page for browsing saved run files |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's
