@@ -71,6 +71,8 @@ It uses the standard library only and listens on localhost only.
 | `tasks.jsonl` | one task per line: `id`, `category`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like), and optionally `user_context` (what this user knows but hasn't said) |
 | `tasks.py` | loads and checks `tasks.jsonl`; lists every bad line with its number |
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
+| `providers.py` | what the loop needs from a model: a conversation, tool calls, tokens |
+| `gemini.py` | Gemini behind that interface, including how it reads a 429 |
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |

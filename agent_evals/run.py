@@ -32,6 +32,7 @@ from google.genai import types  # noqa: E402
 from mcp.client import Client  # noqa: E402
 
 from agent_evals.agent import DEFAULT_MAX_TURNS, DEFAULT_MAX_USER_TURNS, run_task  # noqa: E402
+from agent_evals.gemini import GeminiProvider  # noqa: E402
 from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
 from agent_evals.show import summary, transcript  # noqa: E402
 from agent_evals.trajectory import StopReason  # noqa: E402
@@ -93,7 +94,10 @@ async def main() -> None:
     RUNS.mkdir(exist_ok=True)
     out = RUNS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.jsonl"
 
-    model_client = genai.Client(http_options=types.HttpOptions(retry_options=MODEL_RETRIES))
+    provider = GeminiProvider(
+        genai.Client(http_options=types.HttpOptions(retry_options=MODEL_RETRIES)),
+        model=args.model,
+    )
     records = []
     async with Client(mcp) as mcp_client:
         with out.open("a") as sink:
@@ -104,8 +108,7 @@ async def main() -> None:
                 for task in tasks:
                     trajectory = await run_task(
                         task.as_dict(),
-                        model_client=model_client,
-                        model=args.model,
+                        provider=provider,
                         mcp_client=mcp_client,
                         max_turns=args.max_turns,
                         max_user_turns=args.user_turns,
