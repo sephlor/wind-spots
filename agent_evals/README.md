@@ -19,11 +19,41 @@ export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier
 .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
 ```
 
+## A model on this machine
+
+`--provider local` talks to anything serving the OpenAI chat-completions API.
+Ollama by default:
+
+```bash
+ollama pull qwen2.5:7b-instruct
+.venv/bin/python -m agent_evals.run --provider local
+.venv/bin/python -m agent_evals.run --provider local --model qwen3:4b
+.venv/bin/python -m agent_evals.run --provider local \
+    --base-url https://api.groq.com/openai/v1 --model openai/gpt-oss-120b
+```
+
+No quota and no bill, so a task can be rerun as often as it takes; a small
+local model is also worse at using tools than a hosted one, which shows up in
+the trajectories.
+
+Models that reason before answering are told not to: the system prompt carries
+`/no_think`, which Qwen3 reads as a switch and other models read as a stray
+line. Without it a 4B model spent 2000 output tokens and most of two minutes
+thinking its way to a one-line answer. `--think` leaves the reasoning on. `--base-url` points at any other host that copies the same
+API, and `OPENAI_API_KEY` is sent when it is set.
+
+Whichever provider you use, stay on one model for runs you intend to compare:
+two models in one set of results measure two different agents.
+
 The MCP server runs in-process: the harness connects an MCP client to the
 server object directly, with no port and nothing to start. The model sees the
 tool exactly as a remote client does, from `list_tools`, and every call goes
 through `call_tool`. Forecasts are fetched live from Open-Meteo, so the same
 task can get different numbers from one run to the next.
+
+Neither provider pins a temperature unless `--temperature` says so, because a
+pinned 0 makes every repeat of a task identical and `--samples` measures
+nothing. Pin it when you want a run you can reproduce exactly.
 
 The same task doesn't always go the same way: the model may fix a typo one
 time and pass it through the next. `--samples N` runs every task N times, N
@@ -73,6 +103,7 @@ It uses the standard library only and listens on localhost only.
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
 | `providers.py` | what the loop needs from a model: a conversation, tool calls, tokens |
 | `gemini.py` | Gemini behind that interface, including how it reads a 429 |
+| `openai_chat.py` | anything speaking the OpenAI chat API behind the same interface: a local model, or a hosted one |
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |

@@ -174,3 +174,21 @@ def test_a_per_minute_quota_that_never_clears_gives_up():
 def test_quota_violation_reads_the_id_and_delay_from_anywhere_in_the_payload():
     assert quota_violation(quota_error("SomeQuota-FreeTier", "7.5s")) == ("SomeQuota-FreeTier", 7.5)
     assert quota_violation(errors.ClientError(429, {"error": {"message": "no details"}})) == (None, None)
+
+
+def test_a_temperature_is_passed_through_when_one_is_set():
+    client = FakeClient([reply(types.Part(text="hi")), reply(types.Part(text="hi"))])
+    model = GeminiProvider(client, model="fake-model", temperature=0.7)
+
+    asyncio.run(model.conversation(system_prompt="", tools=[TOOL]).say("hello"))
+    asyncio.run(model.ask(system_prompt="", prompt="hello"))
+
+    assert [request["config"].temperature for request in client.requests] == [0.7, 0.7]
+
+
+def test_no_temperature_is_sent_unless_one_is_set():
+    client = FakeClient([reply(types.Part(text="hi"))])
+
+    asyncio.run(provider(client).conversation(system_prompt="", tools=[TOOL]).say("hello"))
+
+    assert client.requests[0]["config"].temperature is None

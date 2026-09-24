@@ -92,9 +92,10 @@ def _spoken(parts) -> str:
 class GeminiProvider:
     """Gemini (google-genai) as a provider."""
 
-    def __init__(self, client, model: str, sleep=asyncio.sleep):
+    def __init__(self, client, model: str, temperature: float | None = None, sleep=asyncio.sleep):
         self.client = client
         self.model = model
+        self.temperature = temperature
         self._sleep = sleep
 
     def conversation(self, *, system_prompt: str, tools: list[ToolSpec]) -> Conversation:
@@ -102,6 +103,7 @@ class GeminiProvider:
             self,
             types.GenerateContentConfig(
                 system_instruction=system_prompt,
+                temperature=self.temperature,
                 tools=_tool_config(tools),
                 # We run the tools ourselves, so each call can be recorded.
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
@@ -111,7 +113,9 @@ class GeminiProvider:
     async def ask(self, *, system_prompt: str, prompt: str) -> str:
         response = await self.generate(
             contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
-            config=types.GenerateContentConfig(system_instruction=system_prompt),
+            config=types.GenerateContentConfig(
+                system_instruction=system_prompt, temperature=self.temperature
+            ),
         )
         parts = response.candidates[0].content.parts if response.candidates else None
         return _spoken(parts).strip()
