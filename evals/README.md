@@ -9,6 +9,26 @@ geocoder backend, and compare the output.
 .venv/bin/python evals/run_eval.py                          # score, show in a web page
 .venv/bin/python evals/run_eval.py --cli                    # score, print to the terminal
 .venv/bin/python evals/run_eval.py --cli --update-baseline  # score, then save as baseline
+.venv/bin/python evals/run_eval.py --cli --live-geocode      # score against the real geocoder (network)
+```
+
+## The geocoder in the eval
+
+The resolver under test has its real geocoder, `OpenMeteoGeocoder`. By default
+it is answered from `geocode_fixtures.json` instead of the network: Open-Meteo's
+own responses, recorded once and replayed by name, so parsing, the landform
+filter and the resolver's choice all run for real while the score stays put and
+needs no connection. A name with no recording is answered as "no results".
+
+`--live-geocode` (with `--cli`) asks Open-Meteo instead. Use it to check that the
+recordings still match the world.
+
+Only rows with a `bias` reach the geocoder, and only when nothing in `data/`
+matched, so a new row of that kind needs a recording. Record one by saving the
+raw response under the utterance:
+
+```bash
+curl -s 'https://geocoding-api.open-meteo.com/v1/search?name=Sausalito&count=20&language=en&format=json'
 ```
 
 The web page (http://127.0.0.1:8002, `--port N` to change; local development
@@ -60,7 +80,12 @@ The set is meant to cover:
 - **not a spot**: `none` rows for real places that aren't wind spots and for
   nonsense;
 - **places with no spot id**: `near` rows, asserting where the answer lands
-  rather than which spot it is. These are what a geocoder will be judged on.
+  rather than which spot it is. These are what the geocoder is judged on: the
+  same name asked from two places (Point Richmond, California and Wisconsin), and
+  a real town with no spot in `data/`;
+- **things a geocoder must not answer with**: `none` rows for a mountain (Mount
+  Diablo), a place only far from the caller (Secret Cove), and a real place asked
+  with no bias at all (Sausalito).
 
 TODO: expand the set with edge cases: names close to a real spot that aren't
 one, non-Latin names, names that differ only by an accent, and more homonyms.

@@ -9,6 +9,7 @@ import pathlib
 import pytest
 
 from app.gazetteer import Gazetteer
+from app.geocode import GeocodeResult
 from app.models import GeoBias, MatchType, Region, Spot, Tier
 from app.resolver import (
     ALIAS_SCORE,
@@ -17,6 +18,7 @@ from app.resolver import (
     FUZZY_CONFIRM_BELOW,
     FUZZY_MIN_LENGTH,
     FUZZY_SCORE_CUTOFF,
+    GEOCODE_SCORE,
     Resolver,
     haversine_km,
     needs_confirmation,
@@ -319,6 +321,129 @@ def test_the_nearest_long_beach_is_essentially_at_the_bias():
     assert hits[0].distance_km < 10
 
 
+# --- the geocoder layer ----------------------------------------------------
+
+RICHMOND_CA = GeocodeResult("Point Richmond", 37.90965, -122.39053, "California")
+RICHMOND_WI = GeocodeResult("Point Richmond", 44.33526, -89.15706, "Wisconsin")
+CYPRESS_POINT = GeocodeResult("Cypress Point", 37.9227, -122.3908, "California")
+
+
+class StubGeocoder:
+    """Answers with fixed results, and remembers what it was asked."""
+
+    def __init__(self, *results):
+        self.results = results
+        self.asked = []
+
+    async def geocode(self, name):
+        self.asked.append(name)
+        return self.results
+
+
+def _geocoding_resolver(*results):
+    geocoder = StubGeocoder(*results)
+    return Resolver(Gazetteer(SPOTS), geocoder=geocoder), geocoder
+
+
+def _geocode(*results, query="Point Richmond", **kwargs):
+    resolver, geocoder = _geocoding_resolver(*results)
+    return asyncio.run(resolver.resolve(query, **kwargs)), geocoder
+
+
+def test_an_unknown_name_near_the_bias_is_geocoded():
+    [hit], _ = _geocode(RICHMOND_CA, bias=BAY_AREA)
+    assert hit.match_type is MatchType.GEOCODED
+    assert hit.spot.tier is Tier.GEOCODED
+    assert (hit.spot.name, hit.spot.lat, hit.spot.lon) == (
+        "Point Richmond, California", RICHMOND_CA.lat, RICHMOND_CA.lon,
+    )
+    assert hit.source == "geocode.open-meteo"
+    assert hit.score == GEOCODE_SCORE < FUZZY_CONFIRM_BELOW
+    assert 5 < hit.distance_km < 25
+    assert not needs_confirmation(hit)
+
+
+def test_the_geocoded_id_is_not_a_curated_one():
+    [hit], _ = _geocode(RICHMOND_CA, bias=BAY_AREA)
+    assert hit.spot.id.startswith("geocoded:")
+    assert hit.spot.category == ()
+
+
+def test_the_nearest_namesake_wins_from_either_side():
+    [west], _ = _geocode(RICHMOND_WI, RICHMOND_CA, bias=BAY_AREA)
+    [east], _ = _geocode(RICHMOND_CA, RICHMOND_WI, bias=GeoBias(lat=44.3, lon=-89.2))
+    assert west.spot.name.endswith("California")
+    assert east.spot.name.endswith("Wisconsin")
+
+
+def test_a_place_only_far_from_the_bias_is_not_an_answer():
+    hits, geocoder = _geocode(RICHMOND_WI, bias=BAY_AREA)
+    assert hits == []
+    assert geocoder.asked == ["Point Richmond"]
+
+
+def test_the_bias_radius_is_the_callers_to_set():
+    tight = GeoBias(lat=BAY_AREA.lat, lon=BAY_AREA.lon, radius_km=5)
+    wide = GeoBias(lat=BAY_AREA.lat, lon=BAY_AREA.lon, radius_km=500)
+    assert _geocode(RICHMOND_CA, bias=tight)[0] == []
+    assert len(_geocode(RICHMOND_CA, bias=wide)[0]) == 1
+
+
+def test_a_result_must_be_named_what_was_asked_for():
+    """
+    Cypress Point is the nearer of the two, but it isn't Point Richmond.
+    """
+    [hit], _ = _geocode(CYPRESS_POINT, RICHMOND_CA, bias=BAY_AREA)
+    assert hit.spot.name == "Point Richmond, California"
+    assert _geocode(CYPRESS_POINT, bias=BAY_AREA)[0] == []
+
+
+def test_the_name_match_ignores_case_and_accents():
+    result = GeocodeResult("Pöint RICHMOND", 37.9, -122.39)
+    [hit], _ = _geocode(result, bias=BAY_AREA)
+    assert hit.spot.name == "Pöint RICHMOND"
+
+
+def test_without_a_bias_the_geocoder_is_not_asked():
+    """
+    Nothing to check an answer against, and a call to spend.
+    """
+    hits, geocoder = _geocode(RICHMOND_CA)
+    assert hits == []
+    assert geocoder.asked == []
+
+
+def test_allow_geocode_false_keeps_resolution_local():
+    hits, geocoder = _geocode(RICHMOND_CA, bias=BAY_AREA, allow_geocode=False)
+    assert hits == []
+    assert geocoder.asked == []
+
+
+@pytest.mark.parametrize("query", ["Crissy Field", "crissy", "Crissy Feild", "3rd ave"])
+def test_a_known_spot_never_reaches_the_geocoder(query):
+    _, geocoder = _geocode(RICHMOND_CA, query=query, bias=BAY_AREA)
+    assert geocoder.asked == []
+
+
+def test_a_blank_query_never_reaches_the_geocoder():
+    _, geocoder = _geocode(RICHMOND_CA, query="   ", bias=BAY_AREA)
+    assert geocoder.asked == []
+
+
+def test_the_geocoder_is_asked_the_query_as_written():
+    _, geocoder = _geocode(query="  Point Richmond ", bias=BAY_AREA)
+    assert geocoder.asked == ["Point Richmond"]
+
+
+def test_a_resolver_without_a_geocoder_still_answers_nothing():
+    assert _resolve("Point Richmond", bias=BAY_AREA) == []
+
+
+def test_a_geocoded_candidate_round_trips():
+    [hit], _ = _geocode(RICHMOND_CA, bias=BAY_AREA)
+    _round_trips(hit.as_dict())
+
+
 # --- serialization ---------------------------------------------------------
 
 def _round_trips(payload):
@@ -343,7 +468,7 @@ def test_a_biased_candidate_round_trips_with_its_distance():
 # --- the separation invariant ----------------------------------------------
 
 APP = pathlib.Path(__file__).resolve().parent.parent / "app"
-RESOLUTION_MODULES = ("models", "gazetteer", "resolver")
+RESOLUTION_MODULES = ("models", "gazetteer", "resolver", "geocode")
 
 
 @pytest.mark.parametrize("module", RESOLUTION_MODULES)

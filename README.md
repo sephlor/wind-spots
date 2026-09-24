@@ -11,7 +11,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 |---|---|
 | `app/models.py` | The DTOs that cross the resolver boundary. Frozen, `as_dict()` on everything, designed as if `Resolver.resolve()` were an HTTP call. `Spot` and `Region` validate their fields on construction; `Spot.from_dict()` is the strict reader for data rows. |
 | `app/gazetteer.py` | `load_spots()` reads every `data/*.json` and raises `SpotDataError` listing every malformed row; `Gazetteer` indexes them into name/alias dicts plus a flat tuple for fuzzy matching. |
-| `app/resolver.py` | `Resolver(gazetteer).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id. Fuzzy skips queries and names under 4 characters, and matches below a confidence bar are asked about, not forecast (see [The tool](#the-tool)). |
+| `app/resolver.py` | `Resolver(gazetteer, geocoder).resolve(query, bias) → ranked candidates` (async). Exact → alias → fuzzy, all three, deduped by spot id; then the geocoder, only if those found nothing (see [Geocoding](#geocoding)). Fuzzy skips queries and names under 4 characters, and matches below a confidence bar are asked about, not forecast (see [The tool](#the-tool)). |
+| `app/geocode.py` | `Geocoder`, the port the resolver depends on, and `OpenMeteoGeocoder`, its one backend. Returns every plausible result and never picks one; each call is written to the traffic log. |
 | `app/forecast.py` | One Open-Meteo call, one exception type, each call written to the traffic log. Knows nothing about spot names. |
 | `app/ratelimit.py` | `DailyBudget`, a per-UTC-day cap on outbound calls to an upstream. |
 | `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
@@ -59,6 +60,8 @@ Tests run on the host, not in the container:
 | `tests/test_resolver.py` | Resolver behaviour on a small fixed corpus: layers, scoring, bias, JSON round-trips, resolution/forecast separation. |
 | `tests/test_gazetteer.py` | `normalize()` and the name/alias indexes on a small fixed corpus; loading and validating spot rows. |
 | `tests/test_gazetteer_data.py` | Checks over the real data: every row loads, the data policy (see [Spot data](#spot-data)), and through the resolver, every name and alias is reachable and bias never removes a candidate. `-k "not resolver"` runs only the fast row checks. |
+| `tests/test_geocode.py` | The geocoder against a mock transport: parsing, the landform filter, malformed results, failures, the budget, and the rows each call logs. |
+| `tests/test_server_geocode.py` | The tool end to end with a stub geocoder: the note and attribution on a geocoded spot, no lookup without a `near` hint or when the caller gave coordinates. |
 | `tests/test_forecast.py` | The Open-Meteo client, against a recorded fixture, and the rows each call logs. |
 | `tests/test_ratelimit.py` | The daily budget: exhaustion, day rollover, and how the forecast client reports it. |
 | `tests/test_demo.py` | The demo page: what it serves, what a run sends to the tool and returns, and its input and daily limits. |
@@ -103,7 +106,32 @@ coordinates for that name are used instead, as for an unknown name.
 name wins with its own launch coordinates; the caller's are a fallback for
 names nothing resolves. That is deliberate twice over — known launch points
 are the product, and running every name through the resolver is what puts
-misses in the log.
+misses in the log. Only the geocoder is skipped: coordinates the caller has
+already given are not worth a lookup.
+
+### Geocoding
+
+A name the gazetteer has never heard of is looked up on Open-Meteo's geocoding
+API (GeoNames). It comes back as a candidate with `tier: geocoded`, and the
+tool adds a `note` saying it is a map position rather than a launch, and the
+geocoding credit to `attribution`. Three rules keep it from answering with the
+wrong place:
+
+- **Only with a `near` hint.** Without one there is nothing to check the answer
+  against, and "the moon" is a town in Alabama. No hint, no lookup.
+- **Only within the hint's radius** (250 km unless `radius_km` says otherwise).
+  The geocoder lists places by how well known they are, so it is asked for 20
+  and the nearest one is chosen: from the Bay Area, "Point Richmond" is the
+  Californian one, not the Wisconsin one it lists first. Anything further away
+  is dropped, and the spot comes back unresolved so the caller can supply
+  coordinates.
+- **Only a result named what was asked for**, and never a mountain, peak or
+  ridge (`_NON_WATER_FEATURE_PREFIXES`).
+
+Lookups are capped per UTC day (`OPEN_METEO_GEOCODE_BUDGET`, default 1000,
+counted against the same Open-Meteo allowance as forecasts) and every one is
+logged with `provider = 'open-meteo'`, `purpose = 'geocode'`. Names the
+geocoder doesn't know, such as hyperlocal beach names, stay unresolved.
 
 ### Call budget
 
@@ -184,8 +212,8 @@ rejects before the tool runs, such as malformed arguments, are not logged.
 
 `external_api_calls` tracks load on providers we don't control. Whichever
 module makes the request calls `TrafficLog.logged_external_call` around it
-(`app/forecast.py` does this for every Open-Meteo call); a future geocoder logs
-the same way under its own `provider`/`purpose`. Calls made during a tool call
+(`app/forecast.py` and `app/geocode.py` do this for every Open-Meteo call, under
+their own `purpose`). Calls made during a tool call
 are collected and written in the same transaction as that call, so they carry
 its `call_id` even if the tool raises. External cost per tool call:
 
