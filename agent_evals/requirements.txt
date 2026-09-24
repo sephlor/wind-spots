@@ -1,0 +1,3 @@
+# The eval harness only; the server image doesn't need these.
+-r ../requirements.txt
+google-genai

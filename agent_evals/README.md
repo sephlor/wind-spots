@@ -1,0 +1,153 @@
+# Agent evals
+
+`evals/` measures the resolver on its own: a name goes in, candidates come out.
+This measures the whole agent: a model is given a task, uses the MCP tool
+however it decides to, and answers. What gets graded is the **trajectory**,
+the full record of that run, not just the final answer.
+
+## Run it
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r agent_evals/requirements.txt
+export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier is enough)
+
+.venv/bin/python -m agent_evals.run                     # every task in tasks.jsonl
+.venv/bin/python -m agent_evals.run --task crissy-now   # one task
+.venv/bin/python -m agent_evals.run --category alias    # one category
+.venv/bin/python -m agent_evals.run --samples 3         # every task three times
+.venv/bin/python -m agent_evals.run --model gemini-3.8-flash
+```
+
+The MCP server runs in-process: the harness connects an MCP client to the
+server object directly, with no port and nothing to start. The model sees the
+tool exactly as a remote client does, from `list_tools`, and every call goes
+through `call_tool`. Forecasts are fetched live from Open-Meteo, so the same
+task can get different numbers from one run to the next.
+
+The same task doesn't always go the same way: the model may fix a typo one
+time and pass it through the next. `--samples N` runs every task N times, N
+passes over the whole set rather than N runs of each task in turn, so an
+interrupted run still covers every task. Each trajectory records which
+`sample` it came from.
+
+Tasks run one after another. Each finished trajectory is appended to
+`agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript,
+and the run ends with a summary table. HTTP request logs are hidden unless you
+pass `--verbose`.
+
+To read a run again, from the saved file:
+
+```bash
+.venv/bin/python -m agent_evals.show                           # latest run file
+.venv/bin/python -m agent_evals.show agent_evals/runs/X.jsonl
+.venv/bin/python -m agent_evals.show --task crissy-now --full  # whole tool results, indented
+.venv/bin/python -m agent_evals.show --summary                 # the table only
+```
+
+Or in a browser, where a run file is a table you can filter and sort, and a
+click on a row opens that trajectory with its tool results folded. To read two
+side by side, press L on one row and R on another, then Compare. The two can
+come from different run files, so the same task can be compared across
+samples, models or days. Drag the handle under the table, or the one between
+the two sides, to resize them; double-click a handle to reset it:
+
+```bash
+.venv/bin/python -m agent_evals.viewer                         # opens http://127.0.0.1:8765
+.venv/bin/python -m agent_evals.viewer --port 0                # any free port
+.venv/bin/python -m agent_evals.viewer --no-browser            # print the address only
+```
+
+Each run file in the dropdown is labeled with when it started, the model, how
+many tasks and samples it covers, and any runs that ended in `error`, `quota`
+or `max_turns`.
+
+It uses the standard library only and listens on localhost only.
+
+## How the pieces fit
+
+| file | what it does |
+|---|---|
+| `tasks.jsonl` | one task per line: `id`, `category`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like), and optionally `user_context` (what this user knows but hasn't said) |
+| `tasks.py` | loads and checks `tasks.jsonl`; lists every bad line with its number |
+| `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
+| `trajectory.py` | the record of one run, provider-neutral, one JSON line |
+| `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
+| `show.py` | CLI: transcripts and a summary table from a saved run file |
+| `viewer.py`, `viewer.html` | a local web page for browsing saved run files |
+
+Runs are conversations, not single questions. Whenever the agent speaks without
+calling a tool, a stand-in user — the same model, given the task's
+`user_context` and the words said so far — either replies or walks away
+satisfied. Without it, an agent that asks "which Long Beach did you mean?"
+can't be told apart from one that answers, and a reply of "want me to check
+tomorrow?" looks like a finished answer. In a transcript, `USER*` marks the
+stand-in user; `USER` is the task's own prompt.
+
+A run ends when the stand-in user is satisfied (`final_answer`), when the
+conversation reaches `--user-turns` replies (`max_user_turns`), after
+`--max-turns` model calls (`max_turns`), or on an exception (`error`). Pass
+`--user-turns 0` for one question and one answer. A run that fails partway
+still saves everything up to the failure.
+
+Responses that mean "busy" (408, 5xx) are retried up to 5 times with backoff
+before a run counts as an `error`, so an `error` stop reason means the API
+stayed down, not that the agent did something wrong.
+
+A 429 is two different situations wearing one status code, and the only place
+the response says which is a `quotaId` inside the error details. A per-minute
+quota is waited out, for the delay the response asks for, up to three times. A
+per-day quota can't be waited out in any useful sense, so that run ends with
+the `quota` stop reason, the remaining tasks don't run, and everything already
+saved is kept.
+
+## Task categories
+
+Each task has one `category`, the behavior it exercises:
+
+| category | the task is |
+|---|---|
+| `exact` | a spot by its canonical name |
+| `alias` | local slang or a short name the tool knows |
+| `fuzzy` | a misspelling; weak matches should make the agent ask |
+| `homonym` | a name shared by spots in different places; `near` decides |
+| `unresolved` | a name the tool can't place; say so or supply coordinates |
+| `coordinates` | the user gives a position rather than a name |
+| `multi_spot` | several spots in one question |
+| `open_ended` | the user doesn't name a spot; the agent has to pick |
+| `no_tool` | a wind-sports question that needs no forecast |
+
+## Trajectory format
+
+```json
+{
+  "trajectory_id": "3f9c0a1b2c4d", "task_id": "crissy-now", "task": {...},
+  "model": "gemini-3.5-flash", "system_prompt": "...", "started_at": "...",
+  "steps": [
+    {"type": "user", "text": "Is Crissy Field windy enough to kite right now?"},
+    {"type": "model", "text": null,
+     "tool_calls": [{"id": "call_0", "name": "get_wind_forecast", "args": {"spots": ["Crissy Field"]}}],
+     "usage": {"input_tokens": 2400, "output_tokens": 30}},
+    {"type": "tool_result", "call_id": "call_0", "name": "get_wind_forecast",
+     "is_error": false, "result": {"forecasts": [...]}, "duration_ms": 310},
+    {"type": "model", "text": "Crissy is at 17 kn gusting 22 ...", "tool_calls": [], "usage": {...}}
+  ],
+  "final_answer": "Crissy is at 17 kn gusting 22 ...",
+  "stop_reason": "final_answer", "error": null, "duration_ms": 2900,
+  "usage": {"input_tokens": 5200, "output_tokens": 110}
+}
+```
+
+`output_tokens` includes the model's thinking tokens, because thinking is billed
+as output.
+
+## What to look for when you read a run
+
+These are the behaviors the tool description asks for:
+
+- Did it call the tool at all, or answer from memory?
+- Were the `spots` passed as the user wrote them, or "corrected"?
+- Did it pass `near` when the user said where they are?
+- On an unresolved name, did it say so, or invent coordinates or conditions?
+- On `needs_confirmation`, did it ask instead of presenting a candidate's wind?
+- Does the final answer report the numbers the tool returned, and only those?
