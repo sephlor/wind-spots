@@ -8,6 +8,8 @@ for. No matching logic, no weather logic.
 import asyncio
 import dataclasses
 import os
+import threading
+import webbrowser
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -24,6 +26,7 @@ from app.geocode import ATTRIBUTION as GEOCODE_ATTRIBUTION
 from app.geocode import OpenMeteoGeocoder
 from app.models import Candidate, GeoBias, Tier, response_dataclass
 from app.resolver import Resolver, needs_confirmation
+from app.chat import ChatPage
 from app.demo import DemoPage
 
 # "WIND" on a phone keypad.
@@ -393,16 +396,79 @@ async def get_wind_forecast(
     return ForecastResponse(forecasts=slots, attribution=attribution)
 
 
-# The demo page is served by this process; it needs no extra container or proxy rule.
+# The demo pages are served by this process; they need no extra container or proxy rule.
 DEMO = DemoPage(get_wind_forecast)
 mcp.custom_route("/demo", methods=["GET"])(DEMO.page)
 mcp.custom_route("/demo/", methods=["GET"])(DEMO.page)
 mcp.custom_route("/demo/run", methods=["POST"])(DEMO.run)
 
 
+async def _tool_specs():
+    """The tools as this server publishes them, for a model that is not an MCP client."""
+    from agent_evals.providers import ToolSpec
+
+    return [
+        ToolSpec(name=tool.name, description=tool.description, input_schema=tool.input_schema)
+        for tool in await mcp.list_tools()
+    ]
+
+
+async def _chat_forecast(ctx=None, **arguments):
+    """Call the tool with arguments that arrived as plain JSON.
+
+    A connector's arguments are turned into these types by the MCP layer before
+    the tool sees them. The chat page has no MCP layer, so the same turning
+    happens here, and anything that cannot be turned comes back as an error the
+    model can read and correct.
+    """
+    unknown = arguments.keys() - {"spots", "hours", "near"}
+    if unknown:
+        raise TypeError(f"unknown argument(s): {', '.join(sorted(unknown))}")
+
+    spots = arguments.get("spots")
+    if not isinstance(spots, list) or not spots:
+        raise TypeError("spots must be a non-empty list of names or {name, lat, lon} objects")
+
+    near = arguments.get("near")
+    if isinstance(near, dict):
+        near = NearHint(lat=near.get("lat"), lon=near.get("lon"), radius_km=near.get("radius_km"))
+    elif near is not None:
+        raise TypeError("near must be an object with lat and lon")
+
+    return await get_wind_forecast(
+        spots=[_as_query(spot) for spot in spots],
+        hours=arguments.get("hours", 6),
+        near=near,
+        ctx=ctx,
+    )
+
+
+CHAT = ChatPage(_chat_forecast, _tool_specs)
+mcp.custom_route("/chat", methods=["GET"])(CHAT.page)
+mcp.custom_route("/chat/", methods=["GET"])(CHAT.page)
+mcp.custom_route("/chat/send", methods=["POST"])(CHAT.send)
+
+
+def _open_chat_page() -> None:
+    """Open the chat page once the server is up, when this is someone's laptop.
+
+    A deployment sets PUBLIC_HOST and has no browser to open; a local run has
+    neither. NO_BROWSER=1 turns it off either way.
+    """
+    if PUBLIC_HOST or os.environ.get("NO_BROWSER"):
+        return
+    url = f"http://localhost:{PORT}/chat"
+    # mcp.run() blocks, so the opening waits a moment on its own thread for the
+    # port to be listening.
+    threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+
+
 if __name__ == "__main__":
     print(f"Public host: {PUBLIC_HOST}")
     print(f"Mount path: {MCP_PATH}")
+    print(f"Demo: http://localhost:{PORT}/demo")
+    print(f"Chat: http://localhost:{PORT}/chat")
+    _open_chat_page()
     mcp.run(
         "streamable-http",
         host=HOST,

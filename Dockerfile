@@ -17,6 +17,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Code
 COPY --chown=wind:wind app/ app/
 COPY --chown=wind:wind data/ data/
+# The chat page borrows the eval harness's model providers and trajectory format.
+COPY --chown=wind:wind agent_evals/ agent_evals/
 
 USER wind
 

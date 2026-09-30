@@ -1,0 +1,269 @@
+"""The chat page: one exchange, its limits, and what it writes down."""
+
+import asyncio
+import json
+
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from agent_evals.providers import ToolCall, ToolSpec, Turn
+from app.chat import ChatPage
+
+RESPONSE = {"forecasts": [{"spot": "Crissy Field", "forecast": {"current": {"wind_speed_kt": 11}}}]}
+
+TOOL = ToolSpec(name="get_wind_forecast", description="Live wind.", input_schema={"type": "object"})
+
+
+class FakeTool:
+    def __init__(self, response=None, raises=None):
+        self.calls = []
+        self._response = response if response is not None else RESPONSE
+        self._raises = raises
+
+    async def __call__(self, ctx=None, **kwargs):
+        self.calls.append(kwargs)
+        if self._raises:
+            raise self._raises
+        return self._response
+
+
+class FakeModel:
+    """A provider whose conversations play back scripted turns."""
+
+    model = "fake"
+
+    def __init__(self, *scripts):
+        self.scripts = [list(script) for script in scripts]
+        self.conversations = []
+
+    def conversation(self, *, system_prompt, tools):
+        script = self.scripts.pop(0) if self.scripts else []
+        conversation = FakeConversation(script)
+        self.conversations.append(conversation)
+        return conversation
+
+
+class FakeConversation:
+    def __init__(self, script):
+        self.script = script
+        self.said = []
+
+    async def say(self, text):
+        self.said.append(text)
+        return self._next()
+
+    async def give_tool_results(self, results):
+        self.said.append(results)
+        return self._next()
+
+    def _next(self):
+        if not self.script:
+            raise RuntimeError("script ran out")
+        return self.script.pop(0)
+
+
+def says(text):
+    return Turn(text=text, usage={"input_tokens": 10, "output_tokens": 5})
+
+
+def wants(**args):
+    return Turn(
+        text=None,
+        tool_calls=[ToolCall(id="call_0", name="get_wind_forecast", args=args)],
+        usage={"input_tokens": 10, "output_tokens": 5},
+    )
+
+
+def client(model, tool=None, log_path="off", **kwargs):
+    async def tools():
+        return [TOOL]
+
+    page = ChatPage(tool or FakeTool(), tools, provider=model, log_path=log_path, **kwargs)
+    routes = [
+        Route("/chat", page.page, methods=["GET"]),
+        Route("/chat/send", page.send, methods=["POST"]),
+    ]
+    return TestClient(Starlette(routes=routes)), page
+
+
+def send(http, message, session=None):
+    return http.post("/chat/send", json={"message": message, "session": session})
+
+
+def test_the_page_is_served():
+    http, _ = client(FakeModel())
+
+    response = http.get("/chat")
+
+    assert response.status_code == 200
+    assert "Wind chat demo" in response.text
+
+
+def test_a_message_gets_a_reply_and_shows_the_tool_call():
+    tool = FakeTool()
+    http, _ = client(FakeModel([wants(spots=["Crissy Field"]), says("11 knots, marginal.")]), tool)
+
+    body = send(http, "is crissy on?").json()
+
+    assert body["reply"] == "11 knots, marginal."
+    assert body["calls"] == [
+        {"name": "get_wind_forecast", "arguments": {"spots": ["Crissy Field"]}, "response": RESPONSE}
+    ]
+    assert tool.calls == [{"spots": ["Crissy Field"]}]
+    assert body["session"]
+
+
+def test_the_conversation_carries_on_when_its_session_comes_back():
+    model = FakeModel([says("Which Long Beach?"), says("Light today.")])
+    http, _ = client(model)
+
+    first = send(http, "how's long beach?").json()
+    second = send(http, "the New York one", session=first["session"]).json()
+
+    assert second["session"] == first["session"]
+    assert second["reply"] == "Light today."
+    assert len(model.conversations) == 1
+    assert model.conversations[0].said == ["how's long beach?", "the New York one"]
+
+
+def test_an_unknown_session_starts_a_new_conversation():
+    model = FakeModel([says("one")], [says("two")])
+    http, _ = client(model)
+
+    send(http, "hi")
+    send(http, "hi again", session="not-a-session")
+
+    assert len(model.conversations) == 2
+
+
+def test_a_tool_that_raises_is_handed_back_to_the_model_not_the_visitor():
+    tool = FakeTool(raises=TypeError("unexpected keyword argument 'when'"))
+    http, _ = client(FakeModel([wants(when="today"), says("I couldn't look that up.")]), tool)
+
+    body = send(http, "wind?").json()
+
+    assert body["reply"] == "I couldn't look that up."
+    assert "TypeError" in body["calls"][0]["response"]["error"]
+
+
+def test_a_model_that_cannot_be_reached_is_not_a_traceback():
+    http, _ = client(FakeModel([]))
+
+    response = send(http, "hi")
+
+    assert response.status_code == 502
+    assert response.json()["error"] == "The model could not be reached."
+
+
+def test_a_conversation_stops_after_its_message_limit(monkeypatch):
+    monkeypatch.setattr("app.chat.MAX_MESSAGES", 2)
+    model = FakeModel([says("one"), says("two"), says("three")])
+    http, _ = client(model)
+
+    session = send(http, "1").json()["session"]
+    send(http, "2", session=session)
+    third = send(http, "3", session=session)
+
+    assert third.status_code == 429
+
+
+def test_the_daily_budget_is_shared_across_everyone(monkeypatch):
+    monkeypatch.setattr("app.chat.DAILY_MESSAGE_BUDGET", 1)
+    http, _ = client(FakeModel([says("one")], [says("two")]))
+
+    assert send(http, "first").status_code == 200
+    assert send(http, "second").status_code == 503
+
+
+def test_old_conversations_are_dropped_when_the_room_runs_out(monkeypatch):
+    monkeypatch.setattr("app.chat.MAX_SESSIONS", 1)
+    model = FakeModel([says("one")], [says("two")], [says("three")])
+    http, page = client(model)
+
+    first = send(http, "hi").json()["session"]
+    send(http, "hi")
+    assert len(page._sessions) == 1
+
+    # The first session is gone, so its id starts a fresh conversation.
+    send(http, "still there?", session=first)
+    assert len(model.conversations) == 3
+
+
+@pytest.mark.parametrize(
+    "payload, status",
+    [({"message": ""}, 400), ({"message": "x" * 501}, 400), ({"message": 5}, 400), ({}, 400)],
+)
+def test_a_message_that_is_not_usable_is_refused(payload, status):
+    http, _ = client(FakeModel([says("hi")]))
+
+    assert http.post("/chat/send", json=payload).status_code == status
+
+
+def test_a_form_post_from_another_site_is_refused():
+    http, _ = client(FakeModel([says("hi")]))
+
+    response = http.post("/chat/send", data={"message": "hi"})
+
+    assert response.status_code == 415
+
+
+def test_each_exchange_is_written_as_a_trajectory(tmp_path):
+    log = tmp_path / "chat.jsonl"
+    http, _ = client(
+        FakeModel([wants(spots=["Crissy Field"]), says("11 knots."), says("Anytime.")]),
+        log_path=str(log),
+    )
+
+    session = send(http, "is crissy on?").json()["session"]
+    send(http, "thanks", session=session)
+
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [record["task"]["message"] for record in records] == [1, 2]
+    assert all(record["task"]["session"] == session for record in records)
+    assert [step["type"] for step in records[0]["steps"]] == ["user", "model", "tool_result", "model"]
+    assert records[0]["final_answer"] == "11 knots."
+    assert records[0]["stop_reason"] == "final_answer"
+
+
+def test_the_server_hands_the_page_its_own_tool_list():
+    """The page is not an MCP client, so the server passes the tools in."""
+    from app.server import _tool_specs
+
+    [spec] = asyncio.run(_tool_specs())
+
+    assert spec.name == "get_wind_forecast"
+    assert spec.description
+    assert "spots" in spec.input_schema["properties"]
+
+
+def call_tool(**arguments):
+    from app.server import _chat_forecast
+
+    from pydantic_core import to_jsonable_python
+
+    return to_jsonable_python(asyncio.run(_chat_forecast(**arguments)))
+
+
+def test_json_arguments_are_turned_into_what_the_tool_expects():
+    """A connector's arguments are converted by the MCP layer; the page has none."""
+    named = call_tool(spots=["Wobbly Pelican Beach"], near={"lat": 37.8, "lon": -122.4})
+    as_object = call_tool(spots=[{"name": "Wobbly Pelican Beach", "lat": 37.8, "lon": -122.4}])
+
+    assert "Couldn't resolve" in named["forecasts"][0]["error"]
+    assert as_object["forecasts"][0]["spot"] == "Wobbly Pelican Beach"
+
+
+@pytest.mark.parametrize(
+    "arguments, problem",
+    [
+        ({"spots": []}, "non-empty list"),
+        ({"spots": "Crissy Field"}, "non-empty list"),
+        ({"spots": ["Crissy Field"], "when": "today"}, "unknown argument(s): when"),
+        ({"spots": ["Crissy Field"], "near": 5}, "near must be an object"),
+    ],
+)
+def test_arguments_the_tool_cannot_take_say_why(arguments, problem):
+    with pytest.raises(TypeError, match=problem.replace("(", r"\(").replace(")", r"\)")):
+        call_tool(**arguments)

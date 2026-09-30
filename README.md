@@ -17,6 +17,7 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/ratelimit.py` | `DailyBudget`, a per-UTC-day cap on outbound calls to an upstream. |
 | `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
 | `app/demo.py`, `app/demo.html` | The demo page at `/demo`: a text box and a Run button that show the request sent to the tool and the response. |
+| `app/chat.py`, `app/chat.html` | The chat page at `/chat`: a model in front of the same tool, showing every call it makes. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, and the demo page's routes. |
 | `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
 | `datasette/` | Stock [Datasette](https://datasette.io), read-only, for browsing the traffic log (see [Traffic log](#traffic-log)). |
@@ -161,6 +162,40 @@ every run asks for 6 hours.
 
 Locally: `python -m app.server`, then open http://localhost:9463/demo.
 
+## Chat page
+
+`https://<PUBLIC_HOST>/chat` puts a model in front of the same tool: ask the way
+you would ask a friend, and the page shows every tool call it made, with the
+exact arguments and the exact response, above the reply. `POST /chat/send`
+carries one message and returns the reply and those calls. Calls are logged with
+client name `wind-chat-web`.
+
+The model is any OpenAI-compatible endpoint, named by `CHAT_MODEL` and
+`CHAT_BASE_URL` (`CHAT_API_KEY` when the host wants one). The default is a model
+served locally by [Ollama](https://ollama.com); a deployment points it at a
+hosted one, since this server cannot run a model itself.
+
+It is public and unauthenticated, so it is capped three ways:
+`CHAT_DAILY_MESSAGES` per UTC day across everyone (default 500),
+`CHAT_MAX_MESSAGES` per conversation (default 12), and `CHAT_MAX_SESSIONS` held
+in memory at once (default 200), oldest dropped first and everything forgotten
+after an hour. Messages are up to 500 characters, `application/json` only.
+
+Each exchange is appended to `CHAT_LOG` (default `/var/lib/wind/chat.jsonl`,
+`off` to keep nothing) in the same trajectory format the eval harness writes, so
+what people actually ask can be read beside the task set.
+
+Locally:
+
+```bash
+ollama pull qwen2.5:7b-instruct
+python -m app.server
+```
+
+The chat page opens in a browser on its own, since a local run has no
+`PUBLIC_HOST` set. `NO_BROWSER=1` stops that; a deployment never opens
+anything.
+
 ## Spot data
 
 Every `*.json` file in `data/` is loaded into the corpus. To add a spot just
@@ -280,7 +315,7 @@ deploy time.
 
 Add `https://<PUBLIC_HOST><MCP_PATH>` as a custom connector — both values come
 from `.env` on the server. That URL is the only MCP one it answers on; every other
-path (other than `/demo`, `/datasette` and `/auth`, below) is a 404.
+path (other than `/demo`, `/chat`, `/datasette` and `/auth`, below) is a 404.
 
 Then just ask: *"is Crissy on right now?"*, *"wind at 3rd ave and Sherman
 tomorrow morning?"* The client calls the tool on its own.

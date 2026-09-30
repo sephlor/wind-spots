@@ -1,0 +1,260 @@
+"""A chat page for trying the tool the way an assistant would use it.
+
+`GET /chat` serves the page; `POST /chat/send` carries one message and returns
+the reply, with every tool call the model made along the way.
+
+The model is whatever OpenAI-compatible endpoint the environment points at: a
+model on this machine under Ollama, or a hosted one. The loop is the one the
+eval harness runs -- the model asks for a tool, the tool answers, the model
+speaks -- and conversations are written in the same shape as eval runs, so
+what real people ask can be read beside the task set.
+
+Everything here is public and unauthenticated, so it is capped in three ways:
+messages per day across everyone, messages per conversation, and conversations
+kept in memory at once.
+"""
+
+import json
+import os
+import pathlib
+import secrets
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
+
+from pydantic_core import to_jsonable_python
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, Response
+
+from agent_evals.openai_chat import OpenAIChatProvider
+from agent_evals.providers import ToolCall, ToolResult, ToolSpec
+from agent_evals.trajectory import StopReason, Trajectory
+from app.ratelimit import BudgetExhausted, DailyBudget
+
+PAGE = pathlib.Path(__file__).with_name("chat.html").read_text()
+
+SYSTEM_PROMPT = (
+    "You help people who kitesurf, windsurf and wingfoil decide where and when "
+    "to ride. Use the tools you have; never guess conditions. Keep replies short."
+)
+
+# The name the traffic log records for calls made here.
+CLIENT_NAME = "wind-chat-web"
+
+MAX_BODY_BYTES = 4096
+MAX_MESSAGE_CHARS = 500
+
+# Model calls per message. A reply that needs a tool takes two; a couple more
+# leaves room to recover from a bad call without running away.
+MAX_MODEL_CALLS = 5
+
+# A conversation ends after this many messages, and is forgotten after this long.
+MAX_MESSAGES = int(os.environ.get("CHAT_MAX_MESSAGES", "12"))
+SESSION_TTL_SECONDS = 60 * 60
+
+# How many conversations to keep at once. The oldest goes when the room runs out.
+MAX_SESSIONS = int(os.environ.get("CHAT_MAX_SESSIONS", "200"))
+
+# Messages per UTC day across everyone, so a public page cannot spend a month
+# of model budget in an afternoon.
+DAILY_MESSAGE_BUDGET = int(os.environ.get("CHAT_DAILY_MESSAGES", "500"))
+
+MODEL = os.environ.get("CHAT_MODEL", "qwen2.5:7b-instruct")
+BASE_URL = os.environ.get("CHAT_BASE_URL", "http://localhost:11434/v1")
+API_KEY = os.environ.get("CHAT_API_KEY") or None
+
+# Where finished conversations are appended, in the eval harness's trajectory
+# format. Empty or "off" keeps them in memory only.
+CHAT_LOG = os.environ.get("CHAT_LOG", "/var/lib/wind/chat.jsonl")
+
+
+class _ChatCaller:
+    """Stands in for the MCP request context, so the traffic log can tell
+    calls made here from connector calls."""
+
+    def __init__(self) -> None:
+        info = SimpleNamespace(name=CLIENT_NAME)
+        self.session = SimpleNamespace(client_params=SimpleNamespace(client_info=info))
+        self.headers = None
+
+
+class Conversation:
+    """One visitor's conversation, and the model's own memory of it."""
+
+    def __init__(self, session_id: str, model: str, provider, tools: list[ToolSpec], now: float):
+        self.id = session_id
+        self.model = model
+        self.started = now
+        self.messages = 0
+        self.model_side = provider.conversation(system_prompt=SYSTEM_PROMPT, tools=tools)
+
+    def record(self) -> Trajectory:
+        """A fresh record for one exchange. One line per message keeps the log
+        append-only: a conversation is its lines, in order, sharing a session."""
+        return Trajectory(
+            task_id=self.id,
+            task={"source": "chat", "session": self.id, "message": self.messages + 1},
+            model=self.model,
+            system_prompt=SYSTEM_PROMPT,
+        )
+
+
+class ChatPage:
+    """The page, its send endpoint, and the conversations in flight."""
+
+    def __init__(
+        self,
+        forecast: Callable[..., Awaitable],
+        tools: Callable[[], Awaitable[list[ToolSpec]]],
+        *,
+        provider=None,
+        log_path: str = CHAT_LOG,
+        now: Callable[[], float] = time.time,
+    ) -> None:
+        self._forecast = forecast
+        self._tools = tools
+        self._tool_specs: list[ToolSpec] | None = None
+        self._provider = provider or OpenAIChatProvider(MODEL, base_url=BASE_URL, api_key=API_KEY)
+        self._log_path = log_path if log_path and log_path.lower() != "off" else None
+        self._now = now
+        self._budget = DailyBudget(DAILY_MESSAGE_BUDGET, name="chat messages", now=now)
+        self._sessions: OrderedDict[str, Conversation] = OrderedDict()
+
+    async def page(self, request: Request) -> Response:
+        return HTMLResponse(PAGE)
+
+    async def send(self, request: Request) -> Response:
+        # Only JSON, so another site's form can't post here on a visitor's behalf.
+        if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+            return JSONResponse({"error": "Send application/json."}, status_code=415)
+
+        payload = await self._read(request)
+        if payload is None:
+            return JSONResponse(
+                {"error": f"Send a message of up to {MAX_MESSAGE_CHARS} characters."}, status_code=400
+            )
+        message, session_id = payload
+
+        # The tool list is read once, on the first message.
+        await self.prepare()
+        conversation = self._conversation(session_id)
+        if conversation.messages >= MAX_MESSAGES:
+            return JSONResponse(
+                {"error": "This conversation has reached its limit. Start a new one."}, status_code=429
+            )
+
+        try:
+            async with self._budget:
+                reply, calls, record = await self._answer(conversation, message)
+        except BudgetExhausted:
+            return JSONResponse(
+                {"error": "The demo's daily limit is spent. It resets at 00:00 UTC."}, status_code=503
+            )
+        except Exception:  # noqa: BLE001 -- a failing model must not become a traceback page
+            return JSONResponse({"error": "The model could not be reached."}, status_code=502)
+
+        conversation.messages += 1
+        self._write(record)
+        return JSONResponse({"session": conversation.id, "reply": reply, "calls": calls})
+
+    async def _answer(
+        self, conversation: Conversation, message: str
+    ) -> tuple[str, list[dict], Trajectory]:
+        """One exchange: the model speaks, runs what it asks for, and speaks again."""
+        record = conversation.record()
+        record.add_user(message)
+        calls: list[dict] = []
+        started_at = time.monotonic()
+        turn = await conversation.model_side.say(message)
+
+        for _ in range(MAX_MODEL_CALLS):
+            record.add_model(
+                turn.text,
+                [{"id": call.id, "name": call.name, "args": call.args} for call in turn.tool_calls],
+                turn.usage,
+            )
+            if not turn.tool_calls:
+                record.final_answer = turn.text
+                record.stop_reason = StopReason.FINAL_ANSWER
+                record.duration_ms = int((time.monotonic() - started_at) * 1000)
+                return turn.text or "", calls, record
+
+            results = []
+            for call in turn.tool_calls:
+                started = time.monotonic()
+                is_error, payload = await self._run(call)
+                record.add_tool_result(
+                    call.id, call.name, is_error, payload, int((time.monotonic() - started) * 1000)
+                )
+                calls.append({"name": call.name, "arguments": call.args, "response": payload})
+                results.append(ToolResult(call=call, is_error=is_error, payload=payload))
+            turn = await conversation.model_side.give_tool_results(results)
+
+        record.stop_reason = StopReason.MAX_TURNS
+        record.duration_ms = int((time.monotonic() - started_at) * 1000)
+        return "I got stuck looking that up. Try asking a different way.", calls, record
+
+    async def _run(self, call: ToolCall) -> tuple[bool, dict]:
+        """Run one tool call. A bad call comes back as an error the model can read."""
+        try:
+            response = await self._forecast(**call.args, ctx=_ChatCaller())
+        except Exception as exc:  # noqa: BLE001 -- the model asked for this; let it see what happened
+            return True, {"error": f"{type(exc).__name__}: {exc}"}
+        return False, to_jsonable_python(response)
+
+    def _conversation(self, session_id: str | None) -> Conversation:
+        """The conversation this message belongs to, or a new one."""
+        now = self._now()
+        for known in list(self._sessions):
+            if now - self._sessions[known].started > SESSION_TTL_SECONDS:
+                del self._sessions[known]
+        if session_id and session_id in self._sessions:
+            self._sessions.move_to_end(session_id)
+            return self._sessions[session_id]
+
+        while len(self._sessions) >= MAX_SESSIONS:
+            self._sessions.popitem(last=False)
+        conversation = Conversation(
+            secrets.token_urlsafe(12), MODEL, self._provider, self._tool_specs or [], now
+        )
+        self._sessions[conversation.id] = conversation
+        return conversation
+
+    async def prepare(self) -> None:
+        """Read the tool list once, the first time it is needed."""
+        if self._tool_specs is None:
+            self._tool_specs = await self._tools()
+
+    def _write(self, record: Trajectory) -> None:
+        """Append one exchange, in the eval harness's format."""
+        if self._log_path is None:
+            return
+        try:
+            path = pathlib.Path(self._log_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a") as sink:
+                sink.write(record.to_json() + "\n")
+        except OSError:
+            # A demo that cannot write its log is still a working demo.
+            pass
+
+    async def _read(self, request: Request) -> tuple[str, str | None] | None:
+        body = b""
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_BODY_BYTES:
+                return None
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        message = payload.get("message")
+        session = payload.get("session")
+        if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE_CHARS:
+            return None
+        if session is not None and not isinstance(session, str):
+            return None
+        return message.strip(), session
