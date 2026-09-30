@@ -267,3 +267,15 @@ def test_json_arguments_are_turned_into_what_the_tool_expects():
 def test_arguments_the_tool_cannot_take_say_why(arguments, problem):
     with pytest.raises(TypeError, match=problem.replace("(", r"\(").replace(")", r"\)")):
         call_tool(**arguments)
+
+
+def test_a_model_that_says_nothing_tells_the_visitor_so(tmp_path):
+    log = tmp_path / "chat.jsonl"
+    http, _ = client(FakeModel([says("")]), log_path=str(log))
+
+    body = send(http, "is crissy on?").json()
+
+    assert body["reply"] == "The model didn't answer. Try asking again."
+    [record] = [json.loads(line) for line in log.read_text().splitlines()]
+    assert record["stop_reason"] == "no_answer"
+    assert record["final_answer"] is None

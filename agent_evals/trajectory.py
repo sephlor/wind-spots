@@ -34,6 +34,7 @@ class StopReason(str, Enum):
     MAX_USER_TURNS = "max_user_turns"  # the conversation was still going when we cut it off
     ERROR = "error"                # the model API or the harness raised
     QUOTA = "quota"                # the day's model quota is spent; nothing more will run
+    NO_ANSWER = "no_answer"        # it stopped talking: no words, no tool call
 
 
 @dataclass

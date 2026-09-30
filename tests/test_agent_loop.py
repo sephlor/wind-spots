@@ -232,3 +232,14 @@ def test_a_sign_off_on_its_own_ends_the_conversation():
 
     assert [step["type"] for step in trajectory.steps] == ["user", "model"]
     assert trajectory.stop_reason is StopReason.FINAL_ANSWER
+
+
+def test_a_reply_with_no_words_and_no_tool_call_is_not_an_answer():
+    fake = FakeProvider([says(""), says("  ")])
+
+    trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
+
+    assert trajectory.stop_reason is StopReason.NO_ANSWER
+    assert trajectory.final_answer is None
+    # It stops there: the stand-in user has nothing to reply to.
+    assert len(fake.asked) == 0

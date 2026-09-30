@@ -117,7 +117,8 @@ can't be told apart from one that answers, and a reply of "want me to check
 tomorrow?" looks like a finished answer. In a transcript, `USER*` marks the
 stand-in user; `USER` is the task's own prompt.
 
-A run ends when the stand-in user is satisfied (`final_answer`), when the
+A run ends when the stand-in user is satisfied (`final_answer`), when the model
+stops without words or a tool call (`no_answer`), when the
 conversation reaches `--user-turns` replies (`max_user_turns`), after
 `--max-turns` model calls (`max_turns`), or on an exception (`error`). Pass
 `--user-turns 0` for one question and one answer. A run that fails partway

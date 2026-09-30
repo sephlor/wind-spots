@@ -174,6 +174,13 @@ async def run_task(
                 pending = ("tools", await _run_tools(turn.tool_calls, mcp_client, trajectory))
                 continue
 
+            if not (turn.text or "").strip():
+                # No tool call and nothing said. There is no conversation to
+                # carry on and nothing to grade, so the run ends here rather
+                # than counting as an answer.
+                trajectory.stop_reason = StopReason.NO_ANSWER
+                break
+
             # Nothing to run, so the agent is talking to the user: either
             # answering or asking. The stand-in user decides which.
             trajectory.final_answer = turn.text

@@ -175,10 +175,15 @@ class ChatPage:
                 turn.usage,
             )
             if not turn.tool_calls:
+                record.duration_ms = int((time.monotonic() - started_at) * 1000)
+                if not (turn.text or "").strip():
+                    # The model stopped without saying anything. The visitor
+                    # gets something to act on, and the record says what happened.
+                    record.stop_reason = StopReason.NO_ANSWER
+                    return "The model didn't answer. Try asking again.", calls, record
                 record.final_answer = turn.text
                 record.stop_reason = StopReason.FINAL_ANSWER
-                record.duration_ms = int((time.monotonic() - started_at) * 1000)
-                return turn.text or "", calls, record
+                return turn.text, calls, record
 
             results = []
             for call in turn.tool_calls:
