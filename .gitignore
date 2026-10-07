@@ -5,3 +5,4 @@ __pycache__/
 
 agent_evals/runs/
 .DS_Store
+agent_evals/fixtures/

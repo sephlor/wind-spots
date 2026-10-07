@@ -101,3 +101,66 @@ def test_a_recording_round_trips_through_its_file(tmp_path, recording):
 
     assert again.payload(*CRISSY) == PAYLOAD
     assert json.loads(recording.path.read_text())["note"] == "10:30 local, light and building"
+
+
+class Spot:
+    def __init__(self, name, lat, lon):
+        self.name, self.lat, self.lon = name, lat, lon
+
+
+def recording_client(handle):
+    return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+
+def test_a_recording_run_asks_for_every_spot_and_keys_what_comes_back():
+    """The script's own fetching, with the network stood in for."""
+    from agent_evals.record_forecasts import record
+
+    asked = []
+
+    def handle(request):
+        params = request.url.params
+        asked.append(key_for(params.get("latitude"), params.get("longitude")))
+        return httpx.Response(200, json=PAYLOAD)
+
+    spots = [Spot("Crissy Field", *CRISSY), Spot("Ocean Beach", 37.7562, -122.5102)]
+
+    responses = asyncio.run(record(spots, TrafficLog.from_env(), recording_client(handle)))
+
+    assert asked == ["37.8043,-122.4658", "37.7562,-122.5102"]
+    assert set(responses) == set(asked)
+    assert responses["37.8043,-122.4658"] == PAYLOAD
+
+
+def test_a_spot_open_meteo_refuses_is_skipped_not_fatal():
+    from agent_evals.record_forecasts import record
+
+    def handle(request):
+        if request.url.params.get("latitude").startswith("37.80"):
+            return httpx.Response(500, json={"error": True})
+        return httpx.Response(200, json=PAYLOAD)
+
+    spots = [Spot("Crissy", *CRISSY), Spot("OB", 37.7562, -122.5102)]
+
+    responses = asyncio.run(record(spots, TrafficLog.from_env(), recording_client(handle)))
+
+    assert list(responses) == ["37.7562,-122.5102"]
+
+
+def test_what_is_recorded_can_be_replayed(tmp_path):
+    """A recording written by the script is one the transport can serve."""
+    from agent_evals.record_forecasts import record
+
+    responses = asyncio.run(
+        record(
+            [Spot("Crissy Field", *CRISSY)],
+            TrafficLog.from_env(),
+            recording_client(lambda request: httpx.Response(200, json=PAYLOAD)),
+        )
+    )
+    path = tmp_path / "round-trip.json"
+    write(path, name="round-trip", recorded_at="2026-10-07T17:30:00Z", note="", responses=responses)
+
+    forecast = forecast_for(httpx.AsyncClient(transport=Recording(path).transport()), *CRISSY)
+
+    assert forecast.current.time == "2026-10-07T10:30"
