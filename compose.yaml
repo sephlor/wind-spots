@@ -2,6 +2,10 @@ services:
   mcp:
     build: .
     env_file: .env
+    environment:
+      # On the winddata volume, so conversations outlive the container. A
+      # CHAT_LOG in .env still wins.
+      CHAT_LOG: ${CHAT_LOG:-/var/lib/wind/chat.jsonl}
     expose:
       - "9463"
     volumes:

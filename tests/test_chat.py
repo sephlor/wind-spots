@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 
 import pytest
 from starlette.applications import Starlette
@@ -9,7 +10,7 @@ from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from evals.agent.providers import ToolCall, ToolSpec, Turn
-from app.chat import ChatPage
+from app.chat import ChatLogUnwritable, ChatPage
 
 RESPONSE = {"forecasts": [{"spot": "Crissy Field", "forecast": {"current": {"wind_speed_kt": 11}}}]}
 
@@ -225,6 +226,46 @@ def test_each_exchange_is_written_as_a_trajectory(tmp_path):
     assert [step["type"] for step in records[0]["steps"]] == ["user", "model", "tool_result", "model"]
     assert records[0]["final_answer"] == "11 knots."
     assert records[0]["stop_reason"] == "final_answer"
+
+
+def test_a_log_that_cannot_be_written_stops_the_page_being_built(tmp_path):
+    in_the_way = tmp_path / "not-a-directory"
+    in_the_way.write_text("")
+    log = in_the_way / "chat.jsonl"
+
+    with pytest.raises(ChatLogUnwritable) as refused:
+        client(FakeModel(), log_path=str(log))
+
+    assert str(log) in str(refused.value)
+    assert "CHAT_LOG=off" in str(refused.value)
+
+
+def test_logging_switched_off_is_not_checked_and_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    http, page = client(FakeModel([says("11 knots.")]), log_path="off")
+
+    assert send(http, "is crissy on?").status_code == 200
+
+    assert list(tmp_path.iterdir()) == []
+    assert page.write_failures == 0
+
+
+def test_a_write_that_fails_is_counted_and_the_visitor_still_gets_a_reply(tmp_path, caplog):
+    log = tmp_path / "chat.jsonl"
+    http, page = client(FakeModel([says("11 knots."), says("Anytime.")]), log_path=str(log))
+    log.unlink()
+    log.mkdir()
+
+    with caplog.at_level(logging.WARNING, logger="app.chat"):
+        session = send(http, "is crissy on?").json()["session"]
+        response = send(http, "thanks", session=session)
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == "Anytime."
+    assert page.write_failures == 2
+    warnings = [record.getMessage() for record in caplog.records]
+    assert len(warnings) == 1
+    assert str(log) in warnings[0]
 
 
 def test_the_server_hands_the_page_its_own_tool_list():

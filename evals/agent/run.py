@@ -35,6 +35,9 @@ from datetime import datetime, timezone
 
 # The server builds its traffic log on import; keep agent runs out of it unless asked.
 os.environ.setdefault("TRAFFIC_LOG", "off")
+# It builds the chat page too, which an agent run never serves and which will
+# not start without a writable log.
+os.environ.setdefault("CHAT_LOG", "off")
 
 from google import genai  # noqa: E402
 from google.genai import types  # noqa: E402

@@ -15,6 +15,7 @@ kept in memory at once.
 """
 
 import json
+import logging
 import os
 import pathlib
 import secrets
@@ -66,8 +67,18 @@ BASE_URL = os.environ.get("CHAT_BASE_URL", "http://localhost:11434/v1")
 API_KEY = os.environ.get("CHAT_API_KEY") or None
 
 # Where finished conversations are appended, in the eval harness's trajectory
-# format. Empty or "off" keeps them in memory only.
+# format. Empty or "off" keeps them in memory only. Anything else has to be
+# writable, or the page refuses to be built.
 CHAT_LOG = os.environ.get("CHAT_LOG", "/var/lib/wind/chat.jsonl")
+
+# After the first failed write, how many more go by between warnings.
+WRITE_FAILURE_WARN_EVERY = 10
+
+logger = logging.getLogger(__name__)
+
+
+class ChatLogUnwritable(RuntimeError):
+    """The chat log cannot be opened for appending."""
 
 
 class _ChatCaller:
@@ -118,6 +129,8 @@ class ChatPage:
         self._tool_specs: list[ToolSpec] | None = None
         self._provider = provider or OpenAIChatProvider(MODEL, base_url=BASE_URL, api_key=API_KEY)
         self._log_path = log_path if log_path and log_path.lower() != "off" else None
+        self.write_failures = 0
+        self._check_log()
         self._now = now
         self._budget = DailyBudget(DAILY_MESSAGE_BUDGET, name="chat messages", now=now)
         self._sessions: OrderedDict[str, Conversation] = OrderedDict()
@@ -233,6 +246,24 @@ class ChatPage:
         if self._tool_specs is None:
             self._tool_specs = await self._tools()
 
+    def _check_log(self) -> None:
+        """Open the log once, so a path that cannot be written stops the server
+        from starting rather than quietly dropping every conversation."""
+        if self._log_path is None:
+            return
+        try:
+            path = pathlib.Path(self._log_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.open("a").close()
+        except OSError as exc:
+            raise ChatLogUnwritable(
+                f"Cannot write the chat log at {self._log_path} ({exc}). "
+                "Every exchange on the chat page is recorded there, and without it "
+                "what people ask is lost. Point CHAT_LOG at a writable file "
+                "(CHAT_LOG=./chat.jsonl works for a local run), or set CHAT_LOG=off "
+                "to run without recording conversations."
+            ) from exc
+
     def _write(self, record: Trajectory) -> None:
         """Append one exchange, in the eval harness's format."""
         if self._log_path is None:
@@ -242,9 +273,17 @@ class ChatPage:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a") as sink:
                 sink.write(record.to_json() + "\n")
-        except OSError:
-            # A demo that cannot write its log is still a working demo.
-            pass
+        except OSError as exc:
+            # Losing one exchange is better than failing at someone
+            # mid-conversation, but it is counted and said out loud.
+            self.write_failures += 1
+            if self.write_failures == 1 or self.write_failures % WRITE_FAILURE_WARN_EVERY == 0:
+                logger.warning(
+                    "Could not write to the chat log at %s (%s); %d exchange(s) lost since startup.",
+                    self._log_path,
+                    exc,
+                    self.write_failures,
+                )
 
     async def _read(self, request: Request) -> tuple[str, str | None] | None:
         body = b""

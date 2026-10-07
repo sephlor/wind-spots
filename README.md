@@ -73,8 +73,8 @@ Tests run on the host, not in the container:
 | `tests/test_demo.py` | The demo page: what it serves, what a run sends to the tool and returns, and its input and daily limits. |
 | `tests/test_traffic_log.py` | The traffic log tables and summary view, what a tool call writes, and how external calls link to it. |
 
-`conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
-test run never writes to the traffic log.
+`conftest.py` sets `TRAFFIC_LOG=off` and `CHAT_LOG=off` before anything imports
+the server, so a test run never writes to the traffic log or needs a chat log.
 
 ## The tool
 
@@ -186,15 +186,20 @@ It is public and unauthenticated, so it is capped three ways:
 in memory at once (default 200), oldest dropped first and everything forgotten
 after an hour. Messages are up to 500 characters, `application/json` only.
 
-Each exchange is appended to `CHAT_LOG` (default `/var/lib/wind/chat.jsonl`,
-`off` to keep nothing) in the same trajectory format the eval harness writes, so
-what people actually ask can be read beside the task set.
+Each exchange is appended to `CHAT_LOG` (default `/var/lib/wind/chat.jsonl`) in
+the same trajectory format the eval harness writes, so what people actually ask
+can be read beside the task set. That file is the page's output, so it has to be
+writable: the server opens it once at startup and refuses to start if it
+cannot, naming the path. `CHAT_LOG=off` runs without recording anything, on
+purpose. A write that fails later loses that one exchange rather than failing
+the visitor; it is counted, and warned about in the server's log on the first
+failure and every tenth after.
 
-Locally:
+Locally the default path is not writable, so say where the log goes:
 
 ```bash
 ollama pull qwen2.5:7b-instruct
-python -m app.server
+CHAT_LOG=./chat.jsonl python -m app.server   # or CHAT_LOG=off
 ```
 
 The chat page opens in a browser on its own, since a local run has no
@@ -307,6 +312,13 @@ AUTHGATE_SECRET_KEY=<generated>      # python3 -c "import secrets; print(secrets
 AUTHGATE_SECURE_COOKIES=true         # false only for local http://wind.localhost testing
 AUTHGATE_SESSION_HOURS=12
 ```
+
+`CHAT_LOG` needs no entry: `compose.yaml` sets it to `/var/lib/wind/chat.jsonl`,
+on the `winddata` volume beside the traffic log, and the image creates that
+directory owned by the user the server runs as. Like the traffic log it cannot
+be regenerated and has no backup. Set `CHAT_LOG` in `.env` only to move it or to
+turn it off; the `mcp` container will not start if the path cannot be written
+(see [Chat page](#chat-page)).
 
 **There is no auth on the MCP endpoint itself.** `MCP_PATH` is enough of a
 credential for now, and anyone with the URL gets wind numbers and gazetteer
