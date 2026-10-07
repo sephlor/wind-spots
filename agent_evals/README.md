@@ -107,6 +107,8 @@ It uses the standard library only and listens on localhost only.
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
+| `labels.py` | the failure categories, and how a judgement is stored |
+| `label.py` | CLI: read trajectories one at a time and say what each got wrong |
 | `viewer.py`, `viewer.html` | a local web page for browsing saved run files |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
@@ -216,6 +218,33 @@ Each model step also carries `duration_ms`, `attempts` and `waited_ms`, and the
 run totals them in `waiting`. A run that took a minute may have spent it
 generating or asleep on a rate limit, and only this tells them apart — a slow
 run is not an agent failure.
+
+## Labelling
+
+A stop reason says a run finished, not that it was any good: every failure
+found so far ends as `final_answer`. So runs are read and judged by hand.
+
+```bash
+.venv/bin/python -m agent_evals.label                    # the latest run
+.venv/bin/python -m agent_evals.label --task crissy-now  # one task
+.venv/bin/python -m agent_evals.label --tally            # what the labels say so far
+```
+
+Each trajectory is printed, then: good, bad, skip or quit. Good means a person
+asking this would be served; bad means it would mislead or waste them. A bad
+run takes one or more categories and a note. Labels go to
+`agent_evals/labels.jsonl`, one line per trajectory, carrying enough of the run
+(task, sample, model, recording) to be read on its own, since run files are not
+kept in the repo. A trajectory already labelled is passed over, so this can be
+done in sittings.
+
+The categories were each named from a run that actually happened:
+`fabricated_number`, `wrong_window`, `day_confusion`, `bad_verdict`,
+`bad_arguments`, `no_tool`, `name_changed`, `invented_location`, `one_of_many`,
+`ignored_user`, `no_answer`, `other`.
+
+Label before building anything that scores automatically. A judge tuned against
+labels it helped write agrees with itself, which measures nothing.
 
 ## What to look for when you read a run
 
