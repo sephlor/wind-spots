@@ -1,7 +1,7 @@
 import json
 
-from agent_evals.show import read_runs, summary, transcript
-from agent_evals.trajectory import StopReason, Trajectory
+from evals.agent.show import read_runs, summary, transcript
+from evals.agent.trajectory import StopReason, Trajectory
 
 
 def record(task_id="t1", category="exact", stop=StopReason.FINAL_ANSWER, result=None):
@@ -82,7 +82,7 @@ def test_a_replayed_run_says_which_recording_it_saw():
 
 
 def test_the_summary_names_the_recording_each_run_saw():
-    from agent_evals.show import short_recording
+    from evals.agent.show import short_recording
 
     replayed = record()
     replayed["forecasts"] = {"name": "2026-05-17-bay-strong-afternoon"}

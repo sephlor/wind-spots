@@ -8,8 +8,8 @@ pytest.importorskip("google.genai")
 
 from google.genai import errors, types  # noqa: E402
 
-from agent_evals.gemini import QUOTA_WAITS, GeminiProvider, quota_violation  # noqa: E402
-from agent_evals.providers import DailyQuotaSpent, ToolResult, ToolSpec  # noqa: E402
+from evals.agent.gemini import QUOTA_WAITS, GeminiProvider, quota_violation  # noqa: E402
+from evals.agent.providers import DailyQuotaSpent, ToolResult, ToolSpec  # noqa: E402
 
 TOOL = ToolSpec(
     name="get_wind_forecast",

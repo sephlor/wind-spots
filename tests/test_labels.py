@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from agent_evals.label import QuitLabeling, judge
-from agent_evals.labels import CATEGORIES, Label, append, parse_categories, read, tally, unlabeled
+from evals.agent.label import QuitLabeling, judge
+from evals.agent.labels import CATEGORIES, Label, append, parse_categories, read, tally, unlabeled
 
 
 def run_record(trajectory_id="abc123", task_id="crissy-now"):

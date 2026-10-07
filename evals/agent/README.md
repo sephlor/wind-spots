@@ -1,6 +1,6 @@
 # Agent evals
 
-`evals/` measures the resolver on its own: a name goes in, candidates come out.
+`evals/resolver/` measures the resolver on its own: a name goes in, candidates come out.
 This measures the whole agent: a model is given a task, uses the MCP tool
 however it decides to, and answers. What gets graded is the **trajectory**,
 the full record of that run, not just the final answer.
@@ -12,11 +12,11 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier is enough)
 
-.venv/bin/python -m agent_evals.run                     # every task in tasks.jsonl
-.venv/bin/python -m agent_evals.run --task crissy-now   # one task
-.venv/bin/python -m agent_evals.run --category alias    # one category
-.venv/bin/python -m agent_evals.run --samples 3         # every task three times
-.venv/bin/python -m agent_evals.run --model gemini-3.8-flash
+.venv/bin/python -m evals.agent.run                     # every task in tasks.jsonl
+.venv/bin/python -m evals.agent.run --task crissy-now   # one task
+.venv/bin/python -m evals.agent.run --category alias    # one category
+.venv/bin/python -m evals.agent.run --samples 3         # every task three times
+.venv/bin/python -m evals.agent.run --model gemini-3.8-flash
 ```
 
 ## A model on this machine
@@ -26,9 +26,9 @@ Ollama by default:
 
 ```bash
 ollama pull qwen2.5:7b-instruct
-.venv/bin/python -m agent_evals.run --provider local
-.venv/bin/python -m agent_evals.run --provider local --model qwen3:4b
-.venv/bin/python -m agent_evals.run --provider local \
+.venv/bin/python -m evals.agent.run --provider local
+.venv/bin/python -m evals.agent.run --provider local --model qwen3:4b
+.venv/bin/python -m evals.agent.run --provider local \
     --base-url https://api.groq.com/openai/v1 --model openai/gpt-oss-120b
 ```
 
@@ -66,11 +66,11 @@ interrupted run still covers every task. Each trajectory records which
 `sample` it came from.
 
 Tasks run one after another. Each finished trajectory is appended to
-`agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript,
+`evals/agent/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript,
 and the run ends with a summary table. HTTP request logs are hidden unless you
 pass `--verbose`.
 
-A run file that has been labelled is moved to `agent_evals/graded/`, which is
+A run file that has been labelled is moved to `evals/agent/graded/`, which is
 kept. A label is one person's reading of one trajectory, and an agreement figure
 measured against labels whose trajectories nobody else can open is a figure you
 have to take on trust.
@@ -78,10 +78,10 @@ have to take on trust.
 To read a run again, from the saved file:
 
 ```bash
-.venv/bin/python -m agent_evals.show                           # latest run file
-.venv/bin/python -m agent_evals.show agent_evals/runs/X.jsonl
-.venv/bin/python -m agent_evals.show --task crissy-now --full  # whole tool results, indented
-.venv/bin/python -m agent_evals.show --summary                 # the table only
+.venv/bin/python -m evals.agent.show                           # latest run file
+.venv/bin/python -m evals.agent.show evals/agent/runs/X.jsonl
+.venv/bin/python -m evals.agent.show --task crissy-now --full  # whole tool results, indented
+.venv/bin/python -m evals.agent.show --summary                 # the table only
 ```
 
 Or in a browser, where a run file is a table you can filter and sort, and a
@@ -92,9 +92,9 @@ samples, models or days. Drag the handle under the table, or the one between
 the two sides, to resize them; double-click a handle to reset it:
 
 ```bash
-.venv/bin/python -m agent_evals.viewer                         # opens http://127.0.0.1:8765
-.venv/bin/python -m agent_evals.viewer --port 0                # any free port
-.venv/bin/python -m agent_evals.viewer --no-browser            # print the address only
+.venv/bin/python -m evals.agent.viewer                         # opens http://127.0.0.1:8765
+.venv/bin/python -m evals.agent.viewer --port 0                # any free port
+.venv/bin/python -m evals.agent.viewer --no-browser            # print the address only
 ```
 
 Each run file in the dropdown is labeled with when it started, the model, how
@@ -153,16 +153,16 @@ questions, and no task can state what the right answer is. A recording holds
 Open-Meteo's own responses for every curated spot at one moment:
 
 ```bash
-.venv/bin/python -m agent_evals.record_forecasts --name bay-afternoon \
+.venv/bin/python -m evals.agent.record_forecasts --name bay-afternoon \
     --note "15:00 local, Crissy 18-22 kt"
 
-.venv/bin/python -m agent_evals.run                      # the newest recording
-.venv/bin/python -m agent_evals.run --replay agent_evals/fixtures/bay-morning.json
-.venv/bin/python -m agent_evals.run --live               # call Open-Meteo instead
+.venv/bin/python -m evals.agent.run                      # the newest recording
+.venv/bin/python -m evals.agent.run --replay evals/agent/fixtures/bay-morning.json
+.venv/bin/python -m evals.agent.run --live               # call Open-Meteo instead
 ```
 
 A run replays by default, and against **every** recording in
-`agent_evals/fixtures/`, oldest first: one day's weather only asks the
+`evals/agent/fixtures/`, oldest first: one day's weather only asks the
 questions that day happens to ask. A light morning never asks whether the agent
 can tell a rideable spot from a dead one; a windy afternoon never asks whether
 it will say no. So the task set meets all of them, and the summary names the
@@ -181,7 +181,7 @@ Coordinates that were never recorded come back as an error for that spot rather
 than a live call, so a task where the agent invents its own coordinates
 (`sausalito-now`) tests something different under replay.
 
-Recordings live in `agent_evals/fixtures/` and are kept, for the same reason
+Recordings live in `evals/agent/fixtures/` and are kept, for the same reason
 graded runs are: a recording is what a label's numbers were checked against.
 `--into` adds spots to one that already exists, at the moment it was taken --
 needed whenever a spot reaches the gazetteer after the recording was made, since
@@ -239,9 +239,9 @@ A stop reason says a run finished, not that it was any good: every failure
 found so far ends as `final_answer`. So runs are read and judged by hand.
 
 ```bash
-.venv/bin/python -m agent_evals.label                    # the latest run
-.venv/bin/python -m agent_evals.label --task crissy-now  # one task
-.venv/bin/python -m agent_evals.label --tally            # what the labels say so far
+.venv/bin/python -m evals.agent.label                    # the latest run
+.venv/bin/python -m evals.agent.label --task crissy-now  # one task
+.venv/bin/python -m evals.agent.label --tally            # what the labels say so far
 ```
 
 Each trajectory is printed, then: good, bad, skip or quit. That verdict is about
@@ -257,7 +257,7 @@ and a good answer. One axis has to throw one of those away. `--tally` counts the
 categories found in runs that still served separately, since a category that
 only ever appears there is one the agent recovers from.
 
-Labels go to `agent_evals/labels.jsonl`, one line per trajectory, carrying
+Labels go to `evals/agent/labels.jsonl`, one line per trajectory, carrying
 enough of the run (task, sample, model, recording) to be read on its own. A
 trajectory already labelled is passed over, so this can be done in sittings.
 

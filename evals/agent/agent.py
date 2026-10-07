@@ -29,7 +29,7 @@ from dataclasses import asdict
 
 from mcp.client import Client
 
-from agent_evals.providers import (
+from evals.agent.providers import (
     Conversation,
     DailyQuotaSpent,
     Provider,
@@ -37,7 +37,7 @@ from agent_evals.providers import (
     ToolResult,
     ToolSpec,
 )
-from agent_evals.trajectory import StopReason, Trajectory
+from evals.agent.trajectory import StopReason, Trajectory
 
 SYSTEM_PROMPT = (
     "You help people who kitesurf, windsurf and wingfoil decide where and when "

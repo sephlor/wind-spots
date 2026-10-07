@@ -8,7 +8,7 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from agent_evals.providers import ToolCall, ToolSpec, Turn
+from evals.agent.providers import ToolCall, ToolSpec, Turn
 from app.chat import ChatPage
 
 RESPONSE = {"forecasts": [{"spot": "Crissy Field", "forecast": {"current": {"wind_speed_kt": 11}}}]}

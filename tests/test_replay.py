@@ -114,7 +114,7 @@ def recording_client(handle):
 
 def test_a_recording_run_asks_for_every_spot_and_keys_what_comes_back():
     """The script's own fetching, with the network stood in for."""
-    from agent_evals.record_forecasts import record
+    from evals.agent.record_forecasts import record
 
     asked = []
 
@@ -133,7 +133,7 @@ def test_a_recording_run_asks_for_every_spot_and_keys_what_comes_back():
 
 
 def test_a_spot_open_meteo_refuses_is_skipped_not_fatal():
-    from agent_evals.record_forecasts import record
+    from evals.agent.record_forecasts import record
 
     def handle(request):
         if request.url.params.get("latitude").startswith("37.80"):
@@ -149,7 +149,7 @@ def test_a_spot_open_meteo_refuses_is_skipped_not_fatal():
 
 def test_what_is_recorded_can_be_replayed(tmp_path):
     """A recording written by the script is one the transport can serve."""
-    from agent_evals.record_forecasts import record
+    from evals.agent.record_forecasts import record
 
     responses = asyncio.run(
         record(

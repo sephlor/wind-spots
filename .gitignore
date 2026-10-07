@@ -5,6 +5,6 @@ __pycache__/
 .DS_Store
 
 # Every run writes a file here and most are throwaway. The ones a label points
-# at live in agent_evals/graded/ instead, and are kept: a label is a reading of
+# at live in evals/agent/graded/ instead, and are kept: a label is a reading of
 # a particular trajectory, and without that trajectory nobody can check it.
-agent_evals/runs/
+evals/agent/runs/

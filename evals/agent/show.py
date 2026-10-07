@@ -1,9 +1,9 @@
 """Read saved runs: a transcript per trajectory, and a summary table.
 
-    .venv/bin/python -m agent_evals.show                          # latest run file
-    .venv/bin/python -m agent_evals.show agent_evals/runs/X.jsonl
-    .venv/bin/python -m agent_evals.show --task crissy-now --full # whole tool results
-    .venv/bin/python -m agent_evals.show --summary                # the table only
+    .venv/bin/python -m evals.agent.show                          # latest run file
+    .venv/bin/python -m evals.agent.show evals/agent/runs/X.jsonl
+    .venv/bin/python -m evals.agent.show --task crissy-now --full # whole tool results
+    .venv/bin/python -m evals.agent.show --summary                # the table only
 
 Works on the saved JSON, so it reads any run file, however old.
 """

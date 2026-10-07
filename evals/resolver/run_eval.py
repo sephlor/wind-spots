@@ -1,13 +1,13 @@
 """
-Score the resolver against evals/eval_set.jsonl, over the real corpus.
+Score the resolver against evals/resolver/eval_set.jsonl, over the real corpus.
 
 Unit tests say whether the resolver behaves; this says how good its answers
 are on the data we actually ship. Run it before and after changing the data
 or the resolver.
 
-    .venv/bin/python evals/run_eval.py                    # score, show in a local web page
-    .venv/bin/python evals/run_eval.py --cli              # score, print to the terminal
-    .venv/bin/python evals/run_eval.py --cli --update-baseline  # score, then save as baseline
+    .venv/bin/python evals/resolver/run_eval.py                    # score, show in a local web page
+    .venv/bin/python evals/resolver/run_eval.py --cli              # score, print to the terminal
+    .venv/bin/python evals/resolver/run_eval.py --cli --update-baseline  # score, then save as baseline
 
 Each row's `match` says what the candidate list must look like; on `top` rows,
 `layer` also says which resolver layer must answer.
@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.audit import TrafficLog  # noqa: E402

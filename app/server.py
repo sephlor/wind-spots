@@ -405,7 +405,7 @@ mcp.custom_route("/demo/run", methods=["POST"])(DEMO.run)
 
 async def _tool_specs():
     """The tools as this server publishes them, for a model that is not an MCP client."""
-    from agent_evals.providers import ToolSpec
+    from evals.agent.providers import ToolSpec
 
     return [
         ToolSpec(name=tool.name, description=tool.description, input_schema=tool.input_schema)

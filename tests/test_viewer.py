@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from agent_evals.viewer import handler_for, list_runs, load_run
+from evals.agent.viewer import handler_for, list_runs, load_run
 
 
 @pytest.fixture

@@ -1,6 +1,6 @@
 import json
 
-from agent_evals.trajectory import StopReason, Trajectory
+from evals.agent.trajectory import StopReason, Trajectory
 
 
 def make() -> Trajectory:

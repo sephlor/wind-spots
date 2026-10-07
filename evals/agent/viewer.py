@@ -1,9 +1,9 @@
 """A local web page for reading saved runs.
 
-    .venv/bin/python -m agent_evals.viewer              # opens http://127.0.0.1:8765
-    .venv/bin/python -m agent_evals.viewer --port 9000
-    .venv/bin/python -m agent_evals.viewer --port 0     # any free port
-    .venv/bin/python -m agent_evals.viewer --no-browser # print the address only
+    .venv/bin/python -m evals.agent.viewer              # opens http://127.0.0.1:8765
+    .venv/bin/python -m evals.agent.viewer --port 9000
+    .venv/bin/python -m evals.agent.viewer --port 0     # any free port
+    .venv/bin/python -m evals.agent.viewer --no-browser # print the address only
 
 Pick a run file, filter the table by category, stop reason or task, and click a
 row to read that trajectory: each turn in order, with tool calls and their
@@ -27,7 +27,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agent_evals.show import RUNS, read_runs
+from evals.agent.show import RUNS, read_runs
 
 PAGE = pathlib.Path(__file__).with_name("viewer.html")
 

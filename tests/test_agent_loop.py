@@ -8,9 +8,9 @@ import asyncio
 
 from mcp.client import Client
 
-from agent_evals.agent import run_task, tool_payload
-from agent_evals.providers import DailyQuotaSpent, ToolCall, Turn
-from agent_evals.trajectory import StopReason
+from evals.agent.agent import run_task, tool_payload
+from evals.agent.providers import DailyQuotaSpent, ToolCall, Turn
+from evals.agent.trajectory import StopReason
 from app.server import mcp
 
 UNKNOWN = "Wobbly Pelican Beach"

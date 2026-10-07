@@ -13,7 +13,7 @@ import time
 
 from google.genai import errors, types
 
-from agent_evals.providers import (
+from evals.agent.providers import (
     Conversation,
     DailyQuotaSpent,
     Timing,

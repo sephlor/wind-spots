@@ -19,7 +19,8 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/demo.py`, `app/demo.html` | The demo page at `/demo`: a text box and a Run button that show the request sent to the tool and the response. |
 | `app/chat.py`, `app/chat.html` | The chat page at `/chat`: a model in front of the same tool, showing every call it makes. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, and the demo page's routes. |
-| `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
+| `evals/resolver/` | The resolver eval set and harness (see [evals/resolver/README.md](evals/resolver/README.md)). |
+| `evals/agent/` | The agent trajectory harness: runs a model against the tool over a task set, records each run, and labels what went wrong (see [evals/agent/README.md](evals/agent/README.md)). |
 | `datasette/` | Stock [Datasette](https://datasette.io), read-only, for browsing the traffic log (see [Traffic log](#traffic-log)). |
 | `authgate/` | A single-admin login gate in front of Datasette. No dashboard, no database access of its own -- see [Deployment](#deployment). |
 

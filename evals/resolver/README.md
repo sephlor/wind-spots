@@ -6,10 +6,10 @@ in `data/`. Run it before and after changing the data, the fuzzy scorer or a
 geocoder backend, and compare the output.
 
 ```bash
-.venv/bin/python evals/run_eval.py                          # score, show in a web page
-.venv/bin/python evals/run_eval.py --cli                    # score, print to the terminal
-.venv/bin/python evals/run_eval.py --cli --update-baseline  # score, then save as baseline
-.venv/bin/python evals/run_eval.py --cli --live-geocode      # score against the real geocoder (network)
+.venv/bin/python evals/resolver/run_eval.py                          # score, show in a web page
+.venv/bin/python evals/resolver/run_eval.py --cli                    # score, print to the terminal
+.venv/bin/python evals/resolver/run_eval.py --cli --update-baseline  # score, then save as baseline
+.venv/bin/python evals/resolver/run_eval.py --cli --live-geocode      # score against the real geocoder (network)
 ```
 
 ## The geocoder in the eval

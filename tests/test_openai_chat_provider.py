@@ -6,8 +6,8 @@ import json
 import httpx
 import pytest
 
-from agent_evals.openai_chat import OpenAIChatProvider
-from agent_evals.providers import ToolResult, ToolSpec
+from evals.agent.openai_chat import OpenAIChatProvider
+from evals.agent.providers import ToolResult, ToolSpec
 
 TOOL = ToolSpec(
     name="get_wind_forecast",

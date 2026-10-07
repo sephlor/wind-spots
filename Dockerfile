@@ -20,8 +20,8 @@ COPY --chown=wind:wind data/ data/
 # The chat page borrows the eval harness's model providers and trajectory
 # format. Named one by one on purpose: the rest of that package is the harness
 # itself, and its recordings and graded runs have no business in a server image.
-COPY --chown=wind:wind agent_evals/__init__.py agent_evals/providers.py \
-     agent_evals/openai_chat.py agent_evals/trajectory.py agent_evals/
+COPY --chown=wind:wind evals/agent/__init__.py evals/agent/providers.py \
+     evals/agent/openai_chat.py evals/agent/trajectory.py evals/agent/
 
 USER wind
 

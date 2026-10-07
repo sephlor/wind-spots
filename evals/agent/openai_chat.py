@@ -16,7 +16,7 @@ import time
 
 import httpx
 
-from agent_evals.providers import (
+from evals.agent.providers import (
     Conversation,
     Timing,
     ToolCall,

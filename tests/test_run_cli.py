@@ -4,7 +4,7 @@ import pathlib
 
 import pytest
 
-import agent_evals.run as run
+import evals.agent.run as run
 
 
 @pytest.fixture

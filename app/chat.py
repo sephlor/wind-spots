@@ -28,9 +28,9 @@ from pydantic_core import to_jsonable_python
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
-from agent_evals.openai_chat import OpenAIChatProvider
-from agent_evals.providers import ToolCall, ToolResult, ToolSpec
-from agent_evals.trajectory import StopReason, Trajectory
+from evals.agent.openai_chat import OpenAIChatProvider
+from evals.agent.providers import ToolCall, ToolResult, ToolSpec
+from evals.agent.trajectory import StopReason, Trajectory
 from app.ratelimit import BudgetExhausted, DailyBudget
 
 PAGE = pathlib.Path(__file__).with_name("chat.html").read_text()

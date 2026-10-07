@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from agent_evals.run import TASKS
-from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks
+from evals.agent.run import TASKS
+from evals.agent.tasks import CATEGORIES, BadTasks, Task, load_tasks
 
 GOOD = {"id": "t1", "category": "exact", "prompt": "Is Crissy on?", "notes": "one call"}
 

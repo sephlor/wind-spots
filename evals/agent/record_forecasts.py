@@ -1,11 +1,11 @@
 """Record Open-Meteo's answers for a set of spots, once, into a replay file.
 
-    .venv/bin/python -m agent_evals.record_forecasts --name bay-afternoon \
+    .venv/bin/python -m evals.agent.record_forecasts --name bay-afternoon \
         --note "15:00 local, Crissy 18-22 kt"
-    .venv/bin/python -m agent_evals.record_forecasts \
-        --into agent_evals/fixtures/2026-07-26-bay-windy-afternoon.json
+    .venv/bin/python -m evals.agent.record_forecasts \
+        --into evals/agent/fixtures/2026-07-26-bay-windy-afternoon.json
 
-Writes agent_evals/fixtures/<name>.json. Runs with that file in FORECAST_REPLAY
+Writes evals/agent/fixtures/<name>.json. Runs with that file in FORECAST_REPLAY
 then see those conditions instead of today's, which is what lets a task state
 the right answer. Record a few moments worth grading: a windy afternoon, a dead
 calm morning, an evening in Europe.
@@ -242,7 +242,7 @@ async def main() -> None:
     parser.add_argument("--name", help="what this moment is called, e.g. bay-afternoon")
     parser.add_argument("--note", default="", help="what the conditions were, for whoever reads it")
     parser.add_argument("--tier", default=Tier.CURATED.value, choices=[tier.value for tier in Tier])
-    parser.add_argument("--out", type=pathlib.Path, help="defaults to agent_evals/fixtures/<name>.json")
+    parser.add_argument("--out", type=pathlib.Path, help="defaults to evals/agent/fixtures/<name>.json")
     args = parser.parse_args()
 
     if args.into:
@@ -269,7 +269,7 @@ async def main() -> None:
         responses=responses,
     )
     print(f"\n{len(responses)} spots -> {out}")
-    print(f"Replay it with:  FORECAST_REPLAY={out} .venv/bin/python -m agent_evals.run ...")
+    print(f"Replay it with:  FORECAST_REPLAY={out} .venv/bin/python -m evals.agent.run ...")
 
 
 if __name__ == "__main__":

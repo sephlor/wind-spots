@@ -1,15 +1,15 @@
 """Read trajectories one at a time and say what they got wrong.
 
-    .venv/bin/python -m agent_evals.label                      # the latest run
-    .venv/bin/python -m agent_evals.label agent_evals/runs/X.jsonl
-    .venv/bin/python -m agent_evals.label --task crissy-now    # one task across that run
-    .venv/bin/python -m agent_evals.label --tally              # what the labels say so far
+    .venv/bin/python -m evals.agent.label                      # the latest run
+    .venv/bin/python -m evals.agent.label evals/agent/runs/X.jsonl
+    .venv/bin/python -m evals.agent.label --task crissy-now    # one task across that run
+    .venv/bin/python -m evals.agent.label --tally              # what the labels say so far
 
 Each trajectory is printed in full, then: good, bad, skip or quit. That verdict
 is about the person who asked -- served, or misled. Then categories, by number
 or name, for whatever went wrong in the run: a bad run needs at least one, and a
 good run takes them too, for a defect it got away with. Then a note in your own
-words. Labels are appended to agent_evals/labels.jsonl, and a trajectory already
+words. Labels are appended to evals/agent/labels.jsonl, and a trajectory already
 labelled there is passed over, so this can be done in sittings.
 
 Label before building anything that scores automatically. A judge tuned against
@@ -20,8 +20,8 @@ import argparse
 import pathlib
 import sys
 
-from agent_evals.labels import CATEGORIES, VERDICTS, Label, append, parse_categories, read, tally, unlabeled
-from agent_evals.show import latest_run, read_runs, transcript
+from evals.agent.labels import CATEGORIES, VERDICTS, Label, append, parse_categories, read, tally, unlabeled
+from evals.agent.show import latest_run, read_runs, transcript
 
 LABELS = pathlib.Path(__file__).resolve().parent / "labels.jsonl"
 

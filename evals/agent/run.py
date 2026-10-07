@@ -1,17 +1,17 @@
 """Run the agent on tasks and save each trajectory.
 
-    .venv/bin/python -m agent_evals.run                      # every task in tasks.jsonl
-    .venv/bin/python -m agent_evals.run --task crissy-now    # one task
-    .venv/bin/python -m agent_evals.run --category alias     # one category
-    .venv/bin/python -m agent_evals.run --user-turns 0       # no stand-in user
-    .venv/bin/python -m agent_evals.run --samples 3          # every task three times
-    .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
-    .venv/bin/python -m agent_evals.run --provider local    # a model served on this machine
-    .venv/bin/python -m agent_evals.run --replay agent_evals/fixtures/bay-afternoon.json
-    .venv/bin/python -m agent_evals.run --live                # call Open-Meteo instead
+    .venv/bin/python -m evals.agent.run                      # every task in tasks.jsonl
+    .venv/bin/python -m evals.agent.run --task crissy-now    # one task
+    .venv/bin/python -m evals.agent.run --category alias     # one category
+    .venv/bin/python -m evals.agent.run --user-turns 0       # no stand-in user
+    .venv/bin/python -m evals.agent.run --samples 3          # every task three times
+    .venv/bin/python -m evals.agent.run --model gemini-3.8-flash
+    .venv/bin/python -m evals.agent.run --provider local    # a model served on this machine
+    .venv/bin/python -m evals.agent.run --replay evals/agent/fixtures/bay-afternoon.json
+    .venv/bin/python -m evals.agent.run --live                # call Open-Meteo instead
 
 Runs grade against a recorded set of forecasts -- the newest in
-agent_evals/fixtures/ unless --replay names another -- so the same task asked
+evals/agent/fixtures/ unless --replay names another -- so the same task asked
 twice is the same question. --live calls Open-Meteo instead.
 
 Gemini needs GEMINI_API_KEY (from https://aistudio.google.com/apikey). The
@@ -20,9 +20,9 @@ local provider needs something serving the OpenAI chat API, Ollama by default;
 that want one. The MCP server runs in this process, so there is nothing to
 start first; forecasts still come live from Open-Meteo.
 
-Each run appends one JSON line per task to agent_evals/runs/<UTC time>.jsonl,
+Each run appends one JSON line per task to evals/agent/runs/<UTC time>.jsonl,
 prints a transcript of each as it finishes, and ends with a summary table.
-`python -m agent_evals.show` prints them again from the file.
+`python -m evals.agent.show` prints them again from the file.
 """
 
 import argparse
@@ -40,12 +40,12 @@ from google import genai  # noqa: E402
 from google.genai import types  # noqa: E402
 from mcp.client import Client  # noqa: E402
 
-from agent_evals.agent import DEFAULT_MAX_TURNS, DEFAULT_MAX_USER_TURNS, run_task  # noqa: E402
-from agent_evals.gemini import GeminiProvider  # noqa: E402
-from agent_evals.openai_chat import DEFAULT_BASE_URL, OpenAIChatProvider  # noqa: E402
-from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
-from agent_evals.show import summary, transcript  # noqa: E402
-from agent_evals.trajectory import StopReason  # noqa: E402
+from evals.agent.agent import DEFAULT_MAX_TURNS, DEFAULT_MAX_USER_TURNS, run_task  # noqa: E402
+from evals.agent.gemini import GeminiProvider  # noqa: E402
+from evals.agent.openai_chat import DEFAULT_BASE_URL, OpenAIChatProvider  # noqa: E402
+from evals.agent.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
+from evals.agent.show import summary, transcript  # noqa: E402
+from evals.agent.trajectory import StopReason  # noqa: E402
 from app.replay import Recording  # noqa: E402
 from app.server import mcp  # noqa: E402
 
@@ -89,13 +89,13 @@ def forecasts_to_use(replay: pathlib.Path | None, live: bool) -> list[pathlib.Pa
         return []
     if replay:
         if not replay.exists():
-            sys.exit(f"No recording at {replay}. Record one with agent_evals.record_forecasts.")
+            sys.exit(f"No recording at {replay}. Record one with evals.agent.record_forecasts.")
         return [replay]
     found = recordings()
     if not found:
         sys.exit(
             f"No recording in {FIXTURES}/ to grade against.\n"
-            "Record one:  python -m agent_evals.record_forecasts --name <moment> --note <what it was>\n"
+            "Record one:  python -m evals.agent.record_forecasts --name <moment> --note <what it was>\n"
             "Or pass --live to use Open-Meteo, knowing the run cannot be repeated."
         )
     return found
