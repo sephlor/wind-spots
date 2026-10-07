@@ -3,6 +3,8 @@ __pycache__/
 *.db*
 .env
 .DS_Store
+# Where the README says to point CHAT_LOG for a local run.
+/chat.jsonl
 
 # Every run writes a file here and most are throwaway. The ones a label points
 # at live in evals/agent/graded/ instead, and are kept: a label is a reading of

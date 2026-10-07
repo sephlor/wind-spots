@@ -95,13 +95,35 @@ the two sides, to resize them; double-click a handle to reset it:
 .venv/bin/python -m evals.agent.viewer                         # opens http://127.0.0.1:8765
 .venv/bin/python -m evals.agent.viewer --port 0                # any free port
 .venv/bin/python -m evals.agent.viewer --no-browser            # print the address only
+.venv/bin/python -m evals.agent.viewer --runs ~/chat-logs      # some other folder of run files
 ```
 
 Each run file in the dropdown is labeled with when it started, the model, how
 many tasks and samples it covers, and any runs that ended in `error`, `quota`
-or `max_turns`.
+or `max_turns`. It lists `runs/` and `graded/` together unless `--runs` names
+other folders.
 
-It uses the standard library only and listens on localhost only.
+Beyond the steps themselves, it shows what the record carries about a run:
+
+- **Labels**, read from `labels.jsonl` (or `--labels`): a verdict column, a
+  filter by verdict and by failure category, and on an open run the verdict,
+  each category with what it means, and the note.
+- **The recording** a run was graded against, or `live`: a column and a filter
+  when a file holds more than one, and the recording's name, when it was made
+  and how many spots it covers on an open run.
+- **Time and retries**: columns for retries and seconds spent waiting, and on
+  each model call how long it took, how many attempts it needed and how long it
+  waited. A run that was slow because it sat out a rate limit reads that way.
+- **Chat exchanges**: the chat page's log is in the same format, so a file of
+  it shows the conversation each line belongs to and which message it was.
+
+A column or filter appears only when the open file has something to put in it,
+so an old run file looks as it always did.
+
+It uses the standard library only and listens on localhost unless `--host`
+says otherwise. It has no login of its own, so `--host` is for running it
+behind something that does: the page asks for everything by relative address,
+and works unchanged under a proxy's path prefix.
 
 ## How the pieces fit
 
@@ -118,7 +140,7 @@ It uses the standard library only and listens on localhost only.
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
 | `labels.py` | the failure categories, and how a judgement is stored |
 | `label.py` | CLI: read trajectories one at a time and say what each got wrong |
-| `viewer.py`, `viewer.html` | a local web page for browsing saved run files |
+| `viewer.py`, `viewer.html` | a web page for browsing saved run files, their labels, and the chat log |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's

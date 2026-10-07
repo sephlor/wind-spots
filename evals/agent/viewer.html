@@ -78,8 +78,20 @@
   .chip .close { margin-left: 0; font-size: 1rem; padding: 0 .3rem; border: none; }
   .stop { font-weight: 600; }
   .stop.final_answer { color: var(--ok); }
-  .stop.max_turns, .stop.max_user_turns { color: var(--warn); }
+  .stop.max_turns, .stop.max_user_turns, .stop.no_answer { color: var(--warn); }
   .stop.error, .stop.quota { color: var(--bad); }
+  .verdict { font-weight: 600; }
+  .verdict.good { color: var(--ok); }
+  .verdict.bad { color: var(--bad); }
+  .label { margin: .5rem 0 1rem; padding: .5rem .75rem; border-radius: 6px; border: 1px solid var(--line);
+           border-left: 4px solid var(--line); font-size: 14px; }
+  .label.good { border-left-color: var(--ok); }
+  .label.bad { border-left-color: var(--bad); }
+  .label .who { font-size: 12px; font-weight: 700; letter-spacing: .04em; margin-bottom: .15rem; }
+  .label .who .plain { opacity: .7; }
+  .label .failure { margin-top: .2rem; }
+  .label .note { margin-top: .35rem; white-space: pre-wrap; }
+  .step.model .who .slow { color: var(--warn); opacity: 1; }
   #detail:empty::before { content: "Click a run to read it. To compare two, press L on one and R on the other, then Compare."; opacity: .6; }
   #detail h2 { font-size: 1.05rem; margin: 0 0 .25rem; }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .75rem; margin: .5rem 0 1rem; font-size: 14px; }
@@ -110,6 +122,9 @@
 
 <div class="filters">
   <select id="category" aria-label="Category"><option value="">every category</option></select>
+  <select id="weather" aria-label="Weather"><option value="">every recording</option></select>
+  <select id="verdict" aria-label="Verdict"><option value="">every verdict</option></select>
+  <select id="failure" aria-label="Failure category"><option value="">every failure</option></select>
   <select id="stop" aria-label="Stop reason"><option value="">every stop reason</option></select>
   <input id="search" type="search" placeholder="task id or text" aria-label="Search">
   <span id="shown" class="small"></span>
@@ -146,12 +161,37 @@
   }
 
   const calls = (r) => r.steps.filter((s) => s.type === "model").reduce((n, s) => n + s.tool_calls.length, 0);
+
+  // Older run files carry none of these, so each one is read as "nothing recorded".
+  const waiting = (r) => r.waiting ?? {};
+  const recording = (r) => (r.forecasts ?? {}).name ?? null;
+  const shortName = (name) => name.replace(/^\d{4}-\d{2}-\d{2}-/, "");
+  const weather = (r) => (recording(r) ? shortName(recording(r)) : "live");
+
+  // Labels are kept apart from the runs, one line per trajectory a person has
+  // read. A trajectory read twice keeps both; the later one is its verdict.
+  let labelInfo = { labels: [], verdicts: {}, categories: {} };
+  let labelsFor = {};
+  const labelsOf = (r) => labelsFor[r.trajectory_id] ?? [];
+  const verdictOf = (r) => (labelsOf(r).length ? labelsOf(r).at(-1).verdict : "-");
+  const failuresOf = (r) => [...new Set(labelsOf(r).flatMap((label) => label.categories ?? []))];
+
+  // A column with `show` appears only when the open file has something to put in it.
   const COLUMNS = [
     { key: "task", label: "task", get: (r) => r.task_id },
     { key: "sample", label: "#", get: (r) => r.sample ?? 1, num: true },
-    { key: "category", label: "category", get: (r) => r.task.category ?? "-" },
+    { key: "msg", label: "msg", get: (r) => r.task.message ?? 0, num: true,
+      show: (rs) => rs.some((r) => r.task.message != null) },
+    { key: "weather", label: "weather", get: weather, show: (rs) => rs.some(recording) },
+    { key: "category", label: "category", get: (r) => r.task.category ?? "-",
+      show: (rs) => rs.some((r) => r.task.category) },
+    { key: "verdict", label: "verdict", get: verdictOf, show: (rs) => rs.some((r) => labelsOf(r).length) },
     { key: "stop", label: "stop", get: (r) => r.stop_reason ?? "-" },
     { key: "calls", label: "calls", get: calls, num: true },
+    { key: "retries", label: "retries", get: (r) => waiting(r).retries ?? 0, num: true,
+      show: (rs) => rs.some((r) => r.waiting) },
+    { key: "wait", label: "wait s", get: (r) => (waiting(r).waited_ms ?? 0) / 1000, num: true,
+      fmt: (v) => v.toFixed(0), show: (rs) => rs.some((r) => r.waiting) },
     { key: "in", label: "in", get: (r) => r.usage.input_tokens, num: true },
     { key: "out", label: "out", get: (r) => r.usage.output_tokens, num: true },
     { key: "sec", label: "sec", get: (r) => (r.duration_ms ?? 0) / 1000, num: true, fmt: (v) => v.toFixed(1) },
@@ -169,6 +209,7 @@
   const SIDE_KEY = { left: "L", right: "R" };
   const loaded = {};
   let sort = { key: null, dir: 1 };
+  const columns = () => COLUMNS.filter((c) => !c.show || c.show(records));
 
   async function getJSON(url) {
     const reply = await fetch(url);
@@ -176,24 +217,31 @@
     return reply.json();
   }
 
-  function fillOptions(select, values) {
+  // A filter with nothing to choose between is hidden rather than left to do nothing.
+  function fillOptions(select, values, { text = (value) => value, atLeast = 1 } = {}) {
     const keep = select.value;
+    const distinct = [...new Set(values)].sort();
     select.replaceChildren(select.options[0]);
-    for (const value of [...new Set(values)].sort()) select.append(el("option", { value }, value));
+    for (const value of distinct) select.append(el("option", { value }, text(value)));
     select.value = values.includes(keep) ? keep : "";
+    select.hidden = distinct.length < atLeast;
   }
 
   function matches(r) {
     const text = $("search").value.trim().toLowerCase();
     if ($("category").value && (r.task.category ?? "-") !== $("category").value) return false;
     if ($("stop").value && (r.stop_reason ?? "-") !== $("stop").value) return false;
+    if ($("weather").value && weather(r) !== $("weather").value) return false;
+    if ($("verdict").value && verdictOf(r) !== $("verdict").value) return false;
+    if ($("failure").value && !failuresOf(r).includes($("failure").value)) return false;
     if (!text) return true;
-    const haystack = [r.task_id, r.final_answer, ...r.steps.map((s) => s.text)].join("\n").toLowerCase();
+    const notes = labelsOf(r).map((label) => label.note);
+    const haystack = [r.task_id, r.final_answer, ...r.steps.map((s) => s.text), ...notes].join("\n").toLowerCase();
     return haystack.includes(text);
   }
 
   function renderTable() {
-    $("head").replaceChildren(...SIDES.map((side) => el("th", { class: "side", title: `${SIDE_NAME[side]} side of a comparison` }, SIDE_KEY[side])), ...COLUMNS.map((c) => {
+    $("head").replaceChildren(...SIDES.map((side) => el("th", { class: "side", title: `${SIDE_NAME[side]} side of a comparison` }, SIDE_KEY[side])), ...columns().map((c) => {
       const arrow = sort.key === c.key ? (sort.dir > 0 ? " ▲" : " ▼") : "";
       const th = el("th", c.num ? { class: "num" } : {}, c.label + arrow);
       th.onclick = () => { sort = { key: c.key, dir: sort.key === c.key ? -sort.dir : 1 }; renderTable(); };
@@ -201,8 +249,8 @@
     }));
 
     let shown = records.filter(matches);
-    if (sort.key) {
-      const col = COLUMNS.find((c) => c.key === sort.key);
+    const col = columns().find((c) => c.key === sort.key);
+    if (col) {
       shown = [...shown].sort((a, b) => (col.get(a) > col.get(b) ? 1 : col.get(a) < col.get(b) ? -1 : 0) * sort.dir);
     }
     $("rows").replaceChildren(...shown.map((r) => {
@@ -219,9 +267,10 @@
       const onSide = SIDES.find((side) => isRun(sides[side], r));
       if (comparing && onSide) rowClass = "picked-" + onSide;
       else if (!comparing && isRun(reading, r)) rowClass = "picked";
-      const row = el("tr", rowClass ? { class: rowClass } : {}, sideCells, COLUMNS.map((c) => {
+      const row = el("tr", rowClass ? { class: rowClass } : {}, sideCells, columns().map((c) => {
         const value = c.get(r);
-        const attrs = c.num ? { class: "num" } : c.key === "stop" ? { class: "stop " + value } : {};
+        const attrs = c.num ? { class: "num" }
+          : c.key === "stop" || c.key === "verdict" ? { class: `${c.key} ${value}` } : {};
         return el("td", attrs, c.fmt ? c.fmt(value) : value);
       }));
       row.onclick = () => view(r);
@@ -237,12 +286,25 @@
     const tokensIn = records.reduce((n, r) => n + r.usage.input_tokens, 0);
     const tokensOut = records.reduce((n, r) => n + r.usage.output_tokens, 0);
     const models = [...new Set(records.map((r) => r.model))].join(", ");
-    $("totals").textContent = `${records.length} runs: ${ended}; ${tokensIn} in / ${tokensOut} out tokens; ${models}`;
+    const parts = [`${records.length} runs: ${ended}`, `${tokensIn} in / ${tokensOut} out tokens`, models];
+    const retries = records.reduce((n, r) => n + (waiting(r).retries ?? 0), 0);
+    const waited = records.reduce((n, r) => n + (waiting(r).waited_ms ?? 0), 0);
+    if (retries || waited) parts.push(`${retryCount(retries)}, ${seconds(waited)} waiting`);
+    const labelled = records.filter((r) => labelsOf(r).length);
+    if (labelled.length) {
+      const verdicts = {};
+      for (const r of labelled) verdicts[verdictOf(r)] = (verdicts[verdictOf(r)] ?? 0) + 1;
+      const split = Object.entries(verdicts).sort().map(([verdict, n]) => `${n} ${verdict}`).join(", ");
+      parts.push(`${labelled.length} labelled: ${split}`);
+    }
+    $("totals").textContent = parts.join("; ");
   }
 
   const when = (iso, options) => new Date(iso).toLocaleString([], options);
   const DAY_TIME = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const retryCount = (n) => `${n} ${n === 1 ? "retry" : "retries"}`;
+  const seconds = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
   // One line per run file in the dropdown: when it ran, on what, and how much of it.
   function fileLabel(f) {
@@ -256,13 +318,15 @@
   }
 
   function renderAbout(f) {
-    const parts = [f.name];
+    const parts = [f.folder ? `${f.folder}/${f.name}` : f.name];
     if (f.started_at) {
       const minutes = Math.round((new Date(f.last_started_at) - new Date(f.started_at)) / 60000);
       parts.push(`started ${when(f.started_at, DAY_TIME)}` + (minutes > 0 ? `, last task started ${minutes} min later` : ""));
     }
     if (f.samples > 1) parts.push(`${f.samples} samples of each task`);
     if (f.runs < f.tasks * f.samples) parts.push("the last pass didn't finish");
+    if (f.recordings && f.recordings.length) parts.push(`replayed ${f.recordings.map(shortName).join(", ")}`);
+    if (f.retries) parts.push(retryCount(f.retries));
     $("about").textContent = parts.join(" · ");
   }
 
@@ -275,8 +339,14 @@
     }
     if (step.type === "model") {
       const usage = step.usage ? ` · ${step.usage.input_tokens ?? 0} in / ${step.usage.output_tokens ?? 0} out` : "";
+      const took = step.duration_ms ? ` · ${seconds(step.duration_ms)}` : "";
+      // A call that had to be made more than once, or sat out a rate limit, says so.
+      const slow = [];
+      if ((step.attempts ?? 1) > 1) slow.push(`${step.attempts} attempts`);
+      if (step.waited_ms) slow.push(`waited ${seconds(step.waited_ms)}`);
       return el("div", { class: "step model" },
-        el("div", { class: "who" }, "MODEL" + usage),
+        el("div", { class: "who" }, "MODEL" + usage + took,
+          slow.length ? el("span", { class: "slow" }, " · " + slow.join(" · ")) : null),
         step.text ? el("div", { class: "text" }, step.text.trim()) : null,
         step.tool_calls.map((call) => el("code", { class: "call" }, `${call.name}(${JSON.stringify(call.args)})`)));
     }
@@ -288,21 +358,57 @@
     return el("pre", {}, JSON.stringify(step, null, 2));
   }
 
+  function renderLabel(label) {
+    return el("div", { class: "label " + label.verdict },
+      el("div", { class: "who" },
+        el("span", { class: "plain" }, "LABEL · "),
+        el("span", { class: "verdict " + label.verdict }, label.verdict),
+        el("span", { class: "plain" },
+          labelInfo.verdicts[label.verdict] ? ` · ${labelInfo.verdicts[label.verdict]}` : "",
+          label.labeled_at ? ` · ${when(label.labeled_at, DAY_TIME)}` : "")),
+      (label.categories ?? []).map((category) => el("div", { class: "failure" },
+        el("code", {}, category), labelInfo.categories[category] ? ` ${labelInfo.categories[category]}` : "")),
+      label.note ? el("div", { class: "note" }, label.note) : null);
+  }
+
+  // What the run was graded against: a named recording, or the weather of the moment.
+  function weatherFact(r) {
+    if (!("forecasts" in r)) return null;
+    if (!r.forecasts) return "live";
+    const parts = [r.forecasts.name];
+    if (r.forecasts.recorded_at) parts.push(`recorded ${when(r.forecasts.recorded_at, DAY_TIME)}`);
+    if (r.forecasts.spots != null) parts.push(plural(r.forecasts.spots, "spot"));
+    return parts.join(" · ");
+  }
+
+  function waitingFact(r) {
+    if (!r.waiting) return null;
+    const parts = [`${seconds(r.waiting.model_ms ?? 0)} in model calls`];
+    if (r.waiting.retries) parts.push(retryCount(r.waiting.retries));
+    if (r.waiting.waited_ms) parts.push(`${seconds(r.waiting.waited_ms)} of it waiting`);
+    return parts.join(" · ");
+  }
+
   function renderDetail(r) {
     const task = r.task;
     const facts = [
       ["category", task.category], ["prompt", task.prompt], ["notes", task.notes],
-      ["user context", task.user_context], ["model", r.model], ["started", r.started_at],
-      ["trajectory", r.trajectory_id],
+      ["user context", task.user_context], ["source", task.source],
+      ["conversation", task.session ? `${task.session} · message ${task.message}` : null],
+      ["model", r.model], ["weather", weatherFact(r)], ["time", waitingFact(r)],
+      ["started", r.started_at], ["trajectory", r.trajectory_id],
     ].filter(([, value]) => value);
     return [
       el("h2", {}, r.task_id + ((r.sample ?? 1) > 1 ? `  #${r.sample}` : "")),
+      labelsOf(r).map(renderLabel),
       el("dl", {}, facts.map(([key, value]) => [el("dt", {}, key), el("dd", {}, value)])),
       el("details", {}, el("summary", { class: "small" }, "system prompt"), el("pre", {}, r.system_prompt)),
       r.steps.map(renderStep),
       el("div", { class: "end" },
         el("span", { class: "stop " + r.stop_reason }, r.stop_reason ?? "-"),
-        `, ${calls(r)} tool call(s), ${r.usage.input_tokens} in / ${r.usage.output_tokens} out tokens, ${r.duration_ms ?? 0} ms`),
+        `, ${calls(r)} tool call(s), ${r.usage.input_tokens} in / ${r.usage.output_tokens} out tokens, ${r.duration_ms ?? 0} ms`,
+        waiting(r).retries || waiting(r).waited_ms
+          ? `, ${retryCount(waiting(r).retries ?? 0)}, ${seconds(waiting(r).waited_ms ?? 0)} waiting` : ""),
       r.error ? el("pre", { class: "stop error" }, r.error) : null,
     ].flat().filter(Boolean);
   }
@@ -384,7 +490,7 @@
   }
 
   async function recordsOf(name) {
-    loaded[name] ??= await getJSON("/runs/" + encodeURIComponent(name));
+    loaded[name] ??= await getJSON("runs/" + encodeURIComponent(name));
     return loaded[name];
   }
 
@@ -392,14 +498,25 @@
     $("file").value = name;
     renderAbout(files.find((f) => f.name === name));
     records = await recordsOf(name);
-    fillOptions($("category"), records.map((r) => r.task.category ?? "-"));
+    fillOptions($("category"), records.map((r) => r.task.category ?? "-"), { atLeast: 2 });
     fillOptions($("stop"), records.map((r) => r.stop_reason ?? "-"));
+    fillOptions($("weather"), records.map(weather), { atLeast: 2 });
+    fillOptions($("verdict"), records.map(verdictOf), {
+      text: (verdict) => (verdict === "-" ? "not labelled" : verdict),
+      atLeast: records.some((r) => labelsOf(r).length) ? 1 : Infinity,
+    });
+    fillOptions($("failure"), records.flatMap(failuresOf));
     renderTotals();
     update();
   }
 
   async function start() {
-    files = await getJSON("/runs");
+    // Addresses are relative, so the page works wherever a proxy mounts it.
+    files = await getJSON("runs");
+    // A viewer with no labels to read is still a viewer.
+    labelInfo = await getJSON("labels").catch(() => labelInfo);
+    labelsFor = {};
+    for (const label of labelInfo.labels) (labelsFor[label.trajectory_id] ??= []).push(label);
     if (!files.length) { $("totals").textContent = "No run files yet."; return; }
     $("file").replaceChildren(...files.map((f) => {
       const attrs = { value: f.name, title: f.name };
@@ -424,7 +541,7 @@
   }
 
   $("file").onchange = () => openFile($("file").value);
-  for (const id of ["category", "stop"]) $(id).onchange = renderTable;
+  for (const id of ["category", "stop", "weather", "verdict", "failure"]) $(id).onchange = renderTable;
   $("search").oninput = renderTable;
 
   // --- Resizing the comparison -------------------------------------------
