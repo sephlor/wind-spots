@@ -9,12 +9,14 @@ left today", and only a `quotaId` buried in the error details says which.
 
 import asyncio
 import re
+import time
 
 from google.genai import errors, types
 
 from agent_evals.providers import (
     Conversation,
     DailyQuotaSpent,
+    Timing,
     ToolCall,
     ToolResult,
     ToolSpec,
@@ -111,7 +113,7 @@ class GeminiProvider:
         )
 
     async def ask(self, *, system_prompt: str, prompt: str) -> str:
-        response = await self.generate(
+        response, _ = await self.generate(
             contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt, temperature=self.temperature
@@ -120,11 +122,13 @@ class GeminiProvider:
         parts = response.candidates[0].content.parts if response.candidates else None
         return _spoken(parts).strip()
 
-    async def generate(self, *, contents, config):
+    async def generate(self, *, contents, config) -> tuple[object, Timing]:
         """One model call, waiting out a per-minute quota but never a per-day one."""
+        started = time.monotonic()
+        waited = 0.0
         for attempt in range(QUOTA_WAITS + 1):
             try:
-                return await self.client.aio.models.generate_content(
+                response = await self.client.aio.models.generate_content(
                     model=self.model, contents=contents, config=config
                 )
             except errors.ClientError as exc:
@@ -135,7 +139,14 @@ class GeminiProvider:
                     raise DailyQuotaSpent(f"{quota_id}: {exc.message}") from exc
                 if attempt == QUOTA_WAITS or delay is None:
                     raise
+                waited += delay + QUOTA_WAIT_MARGIN
                 await self._sleep(delay + QUOTA_WAIT_MARGIN)
+                continue
+            return response, Timing(
+                duration_ms=int((time.monotonic() - started) * 1000),
+                attempts=attempt + 1,
+                waited_ms=int(waited * 1000),
+            )
         raise AssertionError("unreachable")
 
 
@@ -172,7 +183,9 @@ class GeminiConversation:
         return await self._reply()
 
     async def _reply(self) -> Turn:
-        response = await self._provider.generate(contents=self._contents, config=self._config)
+        response, timing = await self._provider.generate(
+            contents=self._contents, config=self._config
+        )
         if not response.candidates or response.candidates[0].content is None:
             reason = response.candidates[0].finish_reason if response.candidates else "no candidates"
             raise RuntimeError(f"model returned no content ({reason})")
@@ -188,4 +201,6 @@ class GeminiConversation:
             self._called[call_id] = call
             calls.append(ToolCall(id=call_id, name=call.name, args=dict(call.args or {})))
 
-        return Turn(text=_spoken(parts) or None, tool_calls=calls, usage=_usage(response))
+        return Turn(
+            text=_spoken(parts) or None, tool_calls=calls, usage=_usage(response), timing=timing
+        )

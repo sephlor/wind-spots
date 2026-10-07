@@ -14,7 +14,8 @@ read by eye. Three kinds, each with a "type":
     {"type": "user", "text": "...", "simulated": false}
     {"type": "model", "text": "..." | null,
      "tool_calls": [{"id": "call_0", "name": "...", "args": {...}}],
-     "usage": {"input_tokens": 0, "output_tokens": 0}}
+     "usage": {"input_tokens": 0, "output_tokens": 0},
+     "duration_ms": 0, "attempts": 1, "waited_ms": 0}
     {"type": "tool_result", "call_id": "call_0", "name": "...",
      "is_error": false, "result": {...}, "duration_ms": 0}
 """
@@ -60,9 +61,19 @@ class Trajectory:
         """The task's own prompt, or a reply from the stand-in user (`simulated`)."""
         self.steps.append({"type": "user", "text": text, "simulated": simulated})
 
-    def add_model(self, text: str | None, tool_calls: list[dict], usage: dict) -> None:
+    def add_model(
+        self, text: str | None, tool_calls: list[dict], usage: dict, timing: dict | None = None
+    ) -> None:
+        """One model turn. `timing` says how long the call took, how many
+        attempts it needed and how much of that was spent waiting."""
         self.steps.append(
-            {"type": "model", "text": text, "tool_calls": tool_calls, "usage": usage}
+            {
+                "type": "model",
+                "text": text,
+                "tool_calls": tool_calls,
+                "usage": usage,
+                **(timing or {"duration_ms": 0, "attempts": 1, "waited_ms": 0}),
+            }
         )
 
     def add_tool_result(
@@ -85,6 +96,16 @@ class Trajectory:
         return [call for step in self.steps if step["type"] == "model" for call in step["tool_calls"]]
 
     @property
+    def waiting(self) -> dict:
+        """Time this run spent in model calls, and how much of it was waiting."""
+        in_model = sum(step.get("duration_ms", 0) for step in self.steps if step["type"] == "model")
+        waited = sum(step.get("waited_ms", 0) for step in self.steps if step["type"] == "model")
+        retried = sum(
+            step.get("attempts", 1) - 1 for step in self.steps if step["type"] == "model"
+        )
+        return {"model_ms": in_model, "waited_ms": waited, "retries": retried}
+
+    @property
     def usage(self) -> dict:
         """Tokens across every model call in the run."""
         total = {"input_tokens": 0, "output_tokens": 0}
@@ -99,6 +120,7 @@ class Trajectory:
         record = asdict(self)
         record["stop_reason"] = self.stop_reason.value if self.stop_reason else None
         record["usage"] = self.usage
+        record["waiting"] = self.waiting
         return record
 
     def to_json(self) -> str:

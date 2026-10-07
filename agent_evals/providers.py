@@ -43,12 +43,27 @@ class ToolResult:
 
 
 @dataclass(frozen=True)
+class Timing:
+    """Where the wall clock went on one model call.
+
+    A run that takes a minute may have spent it generating, or waiting out a
+    rate limit, or retrying. Duration alone cannot tell those apart, and a slow
+    run is not an agent failure.
+    """
+
+    duration_ms: int = 0
+    attempts: int = 1       # calls made, including the ones that came back refused
+    waited_ms: int = 0      # of the duration, time spent asleep before retrying
+
+
+@dataclass(frozen=True)
 class Turn:
     """One model reply: what it said, what it wants to run, what it cost."""
 
     text: str | None
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0})
+    timing: Timing = field(default_factory=Timing)
 
 
 class DailyQuotaSpent(RuntimeError):

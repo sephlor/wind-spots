@@ -175,6 +175,11 @@ Each task has one `category`, the behavior it exercises:
 `output_tokens` includes the model's thinking tokens, because thinking is billed
 as output.
 
+Each model step also carries `duration_ms`, `attempts` and `waited_ms`, and the
+run totals them in `waiting`. A run that took a minute may have spent it
+generating or asleep on a rate limit, and only this tells them apart — a slow
+run is not an agent failure.
+
 ## What to look for when you read a run
 
 These are the behaviors the tool description asks for:

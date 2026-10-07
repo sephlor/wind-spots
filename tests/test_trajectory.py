@@ -39,3 +39,22 @@ def test_to_json_is_one_line_with_plain_values():
     assert record["stop_reason"] == "final_answer"
     assert record["usage"] == {"input_tokens": 0, "output_tokens": 0}
     assert record["steps"] == [{"type": "user", "text": "hi", "simulated": False}]
+
+
+def test_waiting_separates_time_spent_asleep_from_time_spent_working():
+    trajectory = make()
+    trajectory.add_model(None, [], {"input_tokens": 1, "output_tokens": 1},
+                         {"duration_ms": 25000, "attempts": 2, "waited_ms": 21000})
+    trajectory.add_model("done", [], {"input_tokens": 1, "output_tokens": 1},
+                         {"duration_ms": 3000, "attempts": 1, "waited_ms": 0})
+
+    assert trajectory.waiting == {"model_ms": 28000, "waited_ms": 21000, "retries": 1}
+    assert trajectory.to_dict()["waiting"]["waited_ms"] == 21000
+
+
+def test_a_model_step_without_timing_still_records_one():
+    trajectory = make()
+    trajectory.add_model("hi", [], {"input_tokens": 1, "output_tokens": 1})
+
+    assert trajectory.steps[0]["attempts"] == 1
+    assert trajectory.waiting == {"model_ms": 0, "waited_ms": 0, "retries": 0}

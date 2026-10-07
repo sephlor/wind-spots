@@ -48,9 +48,14 @@ def transcript(record: dict, full: bool = False) -> str:
             lines.append(f"{flag}{body}  [{step['duration_ms']} ms]")
     usage = record["usage"]
     calls = sum(len(step["tool_calls"]) for step in record["steps"] if step["type"] == "model")
+    waiting = record.get("waiting") or {}
+    delays = ""
+    if waiting.get("retries") or waiting.get("waited_ms"):
+        delays = f", {waiting['retries']} retry/retries, {waiting['waited_ms'] / 1000:.0f}s waiting"
     lines.append(
         f"--- {record['stop_reason']}, {calls} tool call(s), "
-        f"{usage['input_tokens']} in / {usage['output_tokens']} out tokens, {record['duration_ms']} ms"
+        f"{usage['input_tokens']} in / {usage['output_tokens']} out tokens, "
+        f"{record['duration_ms']} ms{delays}"
     )
     if record.get("error"):
         lines.append(f"--- error: {record['error']}")

@@ -12,10 +12,19 @@ server wants to see again on the next call.
 
 import json
 import os
+import time
 
 import httpx
 
-from agent_evals.providers import Conversation, ToolCall, ToolResult, ToolSpec, Turn, usage_of
+from agent_evals.providers import (
+    Conversation,
+    Timing,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
+    Turn,
+    usage_of,
+)
 
 # Ollama serves the OpenAI-compatible API here.
 DEFAULT_BASE_URL = "http://localhost:11434/v1"
@@ -77,13 +86,14 @@ class OpenAIChatProvider:
         return OpenAIChatConversation(self, system_prompt=system_prompt, tools=_tools(tools))
 
     async def ask(self, *, system_prompt: str, prompt: str) -> str:
-        message = await self.complete(
+        message, _, _ = await self.complete(
             [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}]
         )
-        return (message[0].get("content") or "").strip()
+        return (message.get("content") or "").strip()
 
     async def complete(self, messages: list[dict], tools: list[dict] | None = None):
-        """One call. Returns (assistant message, usage)."""
+        """One call. Returns (assistant message, usage, timing)."""
+        started = time.monotonic()
         body = {"model": self.model, "messages": messages}
         if self.temperature is not None:
             body["temperature"] = self.temperature
@@ -108,7 +118,11 @@ class OpenAIChatProvider:
         if not choices:
             raise RuntimeError(f"model returned no choices ({payload.get('error') or payload})")
         usage = payload.get("usage") or {}
-        return choices[0]["message"], usage_of(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        return (
+            choices[0]["message"],
+            usage_of(usage.get("prompt_tokens"), usage.get("completion_tokens")),
+            Timing(duration_ms=int((time.monotonic() - started) * 1000)),
+        )
 
 
 class OpenAIChatConversation:
@@ -136,7 +150,7 @@ class OpenAIChatConversation:
         return await self._reply()
 
     async def _reply(self) -> Turn:
-        message, usage = await self._provider.complete(self._messages, self._tools)
+        message, usage, timing = await self._provider.complete(self._messages, self._tools)
         self._messages.append(message)
         calls = [
             ToolCall(
@@ -146,4 +160,4 @@ class OpenAIChatConversation:
             )
             for index, call in enumerate(message.get("tool_calls") or [])
         ]
-        return Turn(text=(message.get("content") or None), tool_calls=calls, usage=usage)
+        return Turn(text=(message.get("content") or None), tool_calls=calls, usage=usage, timing=timing)

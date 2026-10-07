@@ -20,6 +20,7 @@ import pathlib
 import secrets
 import time
 from collections import OrderedDict
+from dataclasses import asdict
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 
@@ -173,6 +174,7 @@ class ChatPage:
                 turn.text,
                 [{"id": call.id, "name": call.name, "args": call.args} for call in turn.tool_calls],
                 turn.usage,
+                asdict(turn.timing),
             )
             if not turn.tool_calls:
                 record.duration_ms = int((time.monotonic() - started_at) * 1000)

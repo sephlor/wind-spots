@@ -192,3 +192,19 @@ def test_no_temperature_is_sent_unless_one_is_set():
     asyncio.run(provider(client).conversation(system_prompt="", tools=[TOOL]).say("hello"))
 
     assert client.requests[0]["config"].temperature is None
+
+
+def test_a_turn_says_how_many_attempts_it_took_and_how_long_it_waited():
+    slept = []
+    call = types.Part(function_call=types.FunctionCall(name="get_wind_forecast", args={}))
+    client = FakeClient(
+        [reply(call)],
+        failures=[quota_error("GenerateRequestsPerMinute-FreeTier", "20s")],
+    )
+    conversation = provider(client, slept).conversation(system_prompt="", tools=[TOOL])
+
+    turn = asyncio.run(conversation.say("wind?"))
+
+    assert turn.timing.attempts == 2
+    assert turn.timing.waited_ms == 21000
+    assert turn.timing.duration_ms >= 0

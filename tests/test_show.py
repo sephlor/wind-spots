@@ -59,3 +59,13 @@ def test_read_runs_reads_what_the_runner_writes(tmp_path):
     path.write_text(json.dumps(saved) + "\n\n")
 
     assert read_runs(path) == [saved]
+
+
+def test_a_run_that_waited_says_so():
+    waited = record()
+    waited["steps"][1]["attempts"] = 2
+    waited["steps"][1]["waited_ms"] = 21000
+    waited["waiting"] = {"model_ms": 25000, "waited_ms": 21000, "retries": 1}
+
+    assert "1 retry/retries, 21s waiting" in transcript(waited)
+    assert "retry" not in transcript(record())

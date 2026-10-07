@@ -25,6 +25,7 @@ Two boundaries, kept separate on purpose:
 
 import re
 import time
+from dataclasses import asdict
 
 from mcp.client import Client
 
@@ -168,6 +169,7 @@ async def run_task(
                 turn.text,
                 [{"id": call.id, "name": call.name, "args": call.args} for call in turn.tool_calls],
                 turn.usage,
+                asdict(turn.timing),
             )
 
             if turn.tool_calls:
