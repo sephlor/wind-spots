@@ -9,6 +9,7 @@ import httpx
 from app.audit import TrafficLog
 from app.models import response_dataclass
 from app.ratelimit import BudgetExhausted, DailyBudget
+from app.replay import Recording
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
@@ -65,6 +66,18 @@ class HourlyPoint:
 class Forecast:
     current: CurrentConditions
     hourly: tuple[HourlyPoint, ...]
+
+
+def open_meteo_client() -> httpx.AsyncClient:
+    """The client forecasts are fetched with.
+
+    With FORECAST_REPLAY set to a recording, it answers from that file instead
+    of the network: see app/replay.py for why a run would want that.
+    """
+    recorded = os.environ.get("FORECAST_REPLAY", "").strip()
+    if not recorded or recorded.lower() == "off":
+        return httpx.AsyncClient()
+    return httpx.AsyncClient(transport=Recording(recorded).transport())
 
 
 async def _fetch_payload(

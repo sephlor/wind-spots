@@ -20,7 +20,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
 
 from app.audit import TrafficLog
-from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast
+from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast, open_meteo_client
 from app.gazetteer import Gazetteer, load_spots
 from app.geocode import ATTRIBUTION as GEOCODE_ATTRIBUTION
 from app.geocode import OpenMeteoGeocoder
@@ -382,7 +382,7 @@ async def get_wind_forecast(
 
     # Get real time data for each resolved spot in pending list
     if pending:
-        async with httpx.AsyncClient() as client:
+        async with open_meteo_client() as client:
             fetched = await asyncio.gather(
                 *(_fetch_one(client, located, hours) for _, located in pending)
             )
