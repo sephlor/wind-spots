@@ -52,9 +52,13 @@ at `http://wind.localhost/mcp` (transport: Streamable HTTP).
 Tests run on the host, not in the container:
 
 ```bash
+.venv/bin/pip install -r requirements-dev.txt   # first time only
 .venv/bin/pytest -q                 # from the repo root; all offline
 .venv/bin/pytest -q authgate/tests  # the login gate, run separately
 ```
+
+`requirements.txt` is what the server image installs and nothing more.
+`requirements-dev.txt` adds the eval harnesses and the test runner on top.
 
 | Test file | Covers |
 |---|---|

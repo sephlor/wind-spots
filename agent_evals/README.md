@@ -9,7 +9,7 @@ the full record of that run, not just the final answer.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r agent_evals/requirements.txt
+.venv/bin/pip install -r requirements-dev.txt
 export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier is enough)
 
 .venv/bin/python -m agent_evals.run                     # every task in tasks.jsonl
@@ -36,11 +36,15 @@ No quota and no bill, so a task can be rerun as often as it takes; a small
 local model is also worse at using tools than a hosted one, which shows up in
 the trajectories.
 
-Models that reason before answering are told not to: the system prompt carries
-`/no_think`, which Qwen3 reads as a switch and other models read as a stray
-line. Without it a 4B model spent 2000 output tokens and most of two minutes
-thinking its way to a one-line answer. `--think` leaves the reasoning on. `--base-url` points at any other host that copies the same
-API, and `OPENAI_API_KEY` is sent when it is set.
+A model that reasons at length before answering costs output tokens and wall
+clock to reach a one-line reply: a 4B model spent 2000 output tokens and most of
+two minutes on one. The in-prompt `/no_think` switch this harness used to send
+is not how the OpenAI-compatible endpoint turns that off -- Ollama ignores it
+there and reads it as a stray line -- so nothing is appended to the system
+prompt now, and what a trajectory records as its system prompt is what the model
+was given. Pick an instruct model rather than a reasoning one, which is what
+`--provider local` defaults to. `--base-url` points at any other host that
+copies the same API, and `OPENAI_API_KEY` is sent when it is set.
 
 Whichever provider you use, stay on one model for runs you intend to compare:
 two models in one set of results measure two different agents.
@@ -65,6 +69,11 @@ Tasks run one after another. Each finished trajectory is appended to
 `agent_evals/runs/<UTC time>.jsonl` (git-ignored) and printed as a transcript,
 and the run ends with a summary table. HTTP request logs are hidden unless you
 pass `--verbose`.
+
+A run file that has been labelled is moved to `agent_evals/graded/`, which is
+kept. A label is one person's reading of one trajectory, and an agreement figure
+measured against labels whose trajectories nobody else can open is a figure you
+have to take on trust.
 
 To read a run again, from the saved file:
 
@@ -172,7 +181,12 @@ Coordinates that were never recorded come back as an error for that spot rather
 than a live call, so a task where the agent invents its own coordinates
 (`sausalito-now`) tests something different under replay.
 
-Recordings live in `agent_evals/fixtures/` and are git-ignored.
+Recordings live in `agent_evals/fixtures/` and are kept, for the same reason
+graded runs are: a recording is what a label's numbers were checked against.
+`--into` adds spots to one that already exists, at the moment it was taken --
+needed whenever a spot reaches the gazetteer after the recording was made, since
+otherwise a replayed run asking for it gets an error and the grade describes the
+fixture rather than the agent.
 
 ## Task categories
 
@@ -230,13 +244,22 @@ found so far ends as `final_answer`. So runs are read and judged by hand.
 .venv/bin/python -m agent_evals.label --tally            # what the labels say so far
 ```
 
-Each trajectory is printed, then: good, bad, skip or quit. Good means a person
-asking this would be served; bad means it would mislead or waste them. A bad
-run takes one or more categories and a note. Labels go to
-`agent_evals/labels.jsonl`, one line per trajectory, carrying enough of the run
-(task, sample, model, recording) to be read on its own, since run files are not
-kept in the repo. A trajectory already labelled is passed over, so this can be
-done in sittings.
+Each trajectory is printed, then: good, bad, skip or quit. That verdict is about
+the person who asked -- good means they would be served, bad means it would
+mislead or waste them. Then categories, for whatever went wrong in the run,
+and a note.
+
+The two are separate questions, and both get asked whichever way the verdict
+went. A bad run needs at least one category. A good run takes them too, for a
+defect that never reached the person: `rio-vista-now` opened with a malformed
+call, `lon` sent as a list, and retried in the same turn, which is a real fault
+and a good answer. One axis has to throw one of those away. `--tally` counts the
+categories found in runs that still served separately, since a category that
+only ever appears there is one the agent recovers from.
+
+Labels go to `agent_evals/labels.jsonl`, one line per trajectory, carrying
+enough of the run (task, sample, model, recording) to be read on its own. A
+trajectory already labelled is passed over, so this can be done in sittings.
 
 The categories were each named from a run that actually happened:
 `fabricated_number`, `wrong_window`, `day_confusion`, `bad_verdict`,
