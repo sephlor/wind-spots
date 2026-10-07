@@ -7,6 +7,12 @@
     .venv/bin/python -m agent_evals.run --samples 3          # every task three times
     .venv/bin/python -m agent_evals.run --model gemini-3.8-flash
     .venv/bin/python -m agent_evals.run --provider local    # a model served on this machine
+    .venv/bin/python -m agent_evals.run --replay agent_evals/fixtures/bay-afternoon.json
+    .venv/bin/python -m agent_evals.run --live                # call Open-Meteo instead
+
+Runs grade against a recorded set of forecasts -- the newest in
+agent_evals/fixtures/ unless --replay names another -- so the same task asked
+twice is the same question. --live calls Open-Meteo instead.
 
 Gemini needs GEMINI_API_KEY (from https://aistudio.google.com/apikey). The
 local provider needs something serving the OpenAI chat API, Ollama by default;
@@ -40,11 +46,13 @@ from agent_evals.openai_chat import DEFAULT_BASE_URL, OpenAIChatProvider  # noqa
 from agent_evals.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
 from agent_evals.show import summary, transcript  # noqa: E402
 from agent_evals.trajectory import StopReason  # noqa: E402
+from app.replay import Recording  # noqa: E402
 from app.server import mcp  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 TASKS = HERE / "tasks.jsonl"
 RUNS = HERE / "runs"
+FIXTURES = HERE / "fixtures"
 
 # The local default is an instruct model rather than a reasoning one: it answers
 # from the tool result instead of talking itself through the problem first.
@@ -56,6 +64,41 @@ DEFAULT_MODELS = {"gemini": "gemini-3.5-flash-lite", "local": "qwen2.5:7b-instru
 MODEL_RETRIES = types.HttpRetryOptions(
     attempts=5, initial_delay=2.0, max_delay=30.0, http_status_codes=[408, 500, 502, 503, 504]
 )
+
+
+def recordings() -> list[pathlib.Path]:
+    """Every recorded moment, oldest first. Names lead with a date, so they sort."""
+    return sorted(FIXTURES.glob("*.json"))
+
+
+def forecasts_to_use(replay: pathlib.Path | None, live: bool) -> list[pathlib.Path]:
+    """The recordings to grade against, in order. Empty means call Open-Meteo.
+
+    Every recording by default. One day's weather asks only the questions that
+    day happens to ask: a light morning never asks whether the agent can tell a
+    rideable spot from a dead one, and a windy afternoon never asks whether it
+    will say no. A task set is only as good as the conditions it meets, so it
+    meets all of them.
+
+    Live is still there for checking that the real thing works, but a live run
+    cannot be graded twice: the same task an hour later is a different question.
+    """
+    if live:
+        if replay:
+            sys.exit("Pass either --live or --replay, not both.")
+        return []
+    if replay:
+        if not replay.exists():
+            sys.exit(f"No recording at {replay}. Record one with agent_evals.record_forecasts.")
+        return [replay]
+    found = recordings()
+    if not found:
+        sys.exit(
+            f"No recording in {FIXTURES}/ to grade against.\n"
+            "Record one:  python -m agent_evals.record_forecasts --name <moment> --note <what it was>\n"
+            "Or pass --live to use Open-Meteo, knowing the run cannot be repeated."
+        )
+    return found
 
 
 def build_provider(args, model: str):
@@ -94,6 +137,17 @@ async def main() -> None:
     parser.add_argument("--provider", choices=sorted(DEFAULT_MODELS), default="gemini")
     parser.add_argument("--model", help="defaults to %s" % DEFAULT_MODELS)
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="for --provider local")
+    parser.add_argument(
+        "--replay",
+        type=pathlib.Path,
+        help=f"which recording to grade against (default: the newest in {FIXTURES.name}/)",
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="call Open-Meteo instead of replaying a recording; the numbers then "
+        "belong to the minute the run happened and to no other",
+    )
     parser.add_argument("--samples", type=int, default=1, help="how many times to run each task")
     parser.add_argument(
         "--temperature",
@@ -118,6 +172,14 @@ async def main() -> None:
     if args.provider == "gemini" and not os.environ.get("GEMINI_API_KEY"):
         sys.exit("Set GEMINI_API_KEY first (https://aistudio.google.com/apikey).")
 
+    replays = forecasts_to_use(args.replay, args.live)
+    if replays:
+        print(f"Replaying {len(replays)} recording(s):")
+        for recording in replays:
+            print(f"  {Recording(recording).name}")
+    else:
+        print("Live forecasts: these numbers belong to this minute and cannot be graded again.")
+
     tasks = select(args.tasks, args.task, args.category)
     RUNS.mkdir(exist_ok=True)
     out = RUNS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.jsonl"
@@ -127,29 +189,43 @@ async def main() -> None:
     async with Client(mcp) as mcp_client:
         with out.open("a") as sink:
             # One at a time: simplest to read, and gentle on free-tier rate limits.
-            # Samples are the outer loop, so an interrupted run leaves one full
-            # pass over the task set rather than part of every task.
+            # Samples are the outermost loop and recordings the next, so an
+            # interrupted run leaves every task answered under every recording
+            # rather than part of each.
+            planned = len(tasks) * args.samples * max(len(replays), 1)
+            stop = False
             for sample in range(1, args.samples + 1):
-                for task in tasks:
-                    trajectory = await run_task(
-                        task.as_dict(),
-                        provider=provider,
-                        mcp_client=mcp_client,
-                        max_turns=args.max_turns,
-                        max_user_turns=args.user_turns,
-                        sample=sample,
-                    )
-                    sink.write(trajectory.to_json() + "\n")
-                    sink.flush()
-                    records.append(trajectory.to_dict())
-                    print("\n" + transcript(records[-1]))
-                    if trajectory.stop_reason is StopReason.QUOTA:
-                        print(f"\nStopping: {trajectory.error}")
-                        print(f"{len(tasks) * args.samples - len(records)} run(s) not started.")
+                for recording in replays or [None]:
+                    forecasts = None
+                    if recording is not None:
+                        # The forecast client is built per call and reads this
+                        # then, so setting it here reaches a server that was
+                        # imported long before.
+                        os.environ["FORECAST_REPLAY"] = str(recording)
+                        forecasts = Recording(recording).as_dict()
+                    for task in tasks:
+                        trajectory = await run_task(
+                            task.as_dict(),
+                            provider=provider,
+                            mcp_client=mcp_client,
+                            max_turns=args.max_turns,
+                            max_user_turns=args.user_turns,
+                            sample=sample,
+                            forecasts=forecasts,
+                        )
+                        sink.write(trajectory.to_json() + "\n")
+                        sink.flush()
+                        records.append(trajectory.to_dict())
+                        print("\n" + transcript(records[-1]))
+                        if trajectory.stop_reason is StopReason.QUOTA:
+                            print(f"\nStopping: {trajectory.error}")
+                            print(f"{planned - len(records)} run(s) not started.")
+                            stop = True
+                            break
+                    if stop:
                         break
-                else:
-                    continue
-                break
+                if stop:
+                    break
 
     print("\n" + summary(records))
     print(f"\nSaved {len(records)} trajectories to {out.relative_to(HERE.parent)}")

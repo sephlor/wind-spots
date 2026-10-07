@@ -135,6 +135,43 @@ per-day quota can't be waited out in any useful sense, so that run ends with
 the `quota` stop reason, the remaining tasks don't run, and everything already
 saved is kept.
 
+## Replaying a moment
+
+Live wind moves, so the same task graded on two days is two different
+questions, and no task can state what the right answer is. A recording holds
+Open-Meteo's own responses for every curated spot at one moment:
+
+```bash
+.venv/bin/python -m agent_evals.record_forecasts --name bay-afternoon \
+    --note "15:00 local, Crissy 18-22 kt"
+
+.venv/bin/python -m agent_evals.run                      # the newest recording
+.venv/bin/python -m agent_evals.run --replay agent_evals/fixtures/bay-morning.json
+.venv/bin/python -m agent_evals.run --live               # call Open-Meteo instead
+```
+
+A run replays by default, and against **every** recording in
+`agent_evals/fixtures/`, oldest first: one day's weather only asks the
+questions that day happens to ask. A light morning never asks whether the agent
+can tell a rideable spot from a dead one; a windy afternoon never asks whether
+it will say no. So the task set meets all of them, and the summary names the
+recording each run saw.
+
+That multiplies the work: 21 tasks against 3 recordings is 63 runs per sample.
+`--replay <file>` grades against one. `--live` is there for checking that the
+real thing still works; its numbers belong to the minute it ran and cannot be
+compared with anything.
+
+A replayed run sees that moment as the present: `fetch_forecast` reads "now"
+out of the payload it is handed, and nothing else in a run knows the date. Each
+trajectory records which recording it saw, and a transcript says so.
+
+Coordinates that were never recorded come back as an error for that spot rather
+than a live call, so a task where the agent invents its own coordinates
+(`sausalito-now`) tests something different under replay.
+
+Recordings live in `agent_evals/fixtures/` and are git-ignored.
+
 ## Task categories
 
 Each task has one `category`, the behavior it exercises:

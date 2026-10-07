@@ -11,6 +11,7 @@ Works on the saved JSON, so it reads any run file, however old.
 import argparse
 import json
 import pathlib
+import re
 import sys
 
 RUNS = pathlib.Path(__file__).resolve().parent / "runs"
@@ -27,7 +28,8 @@ def transcript(record: dict, full: bool = False) -> str:
     """One trajectory as lines of text, in the order things happened."""
     category = record["task"].get("category", "-")
     sample = f"  #{record['sample']}" if record.get("sample", 1) > 1 else ""
-    lines = [f"=== {record['task_id']}{sample}  [{category}]  ({record['model']})"]
+    replayed = f"  replay:{record['forecasts']['name']}" if record.get("forecasts") else ""
+    lines = [f"=== {record['task_id']}{sample}  [{category}]  ({record['model']}){replayed}"]
     for step in record["steps"]:
         if step["type"] == "user":
             # A star marks a reply from the stand-in user rather than the task's prompt.
@@ -62,9 +64,17 @@ def transcript(record: dict, full: bool = False) -> str:
     return "\n".join(lines)
 
 
+def short_recording(record: dict) -> str:
+    """A recording's name without its leading date, or "live" for live weather."""
+    name = (record.get("forecasts") or {}).get("name")
+    if not name:
+        return "live"
+    return re.sub(r"^\d{4}-\d{2}-\d{2}-", "", name)
+
+
 def summary(records: list[dict]) -> str:
     """One row per trajectory, then totals: how each run ended and what it cost."""
-    header = ("task", "sample", "category", "stop", "calls", "in", "out", "sec")
+    header = ("task", "sample", "weather", "category", "stop", "calls", "in", "out", "sec")
     rows = []
     for record in records:
         calls = sum(len(step["tool_calls"]) for step in record["steps"] if step["type"] == "model")
@@ -72,6 +82,7 @@ def summary(records: list[dict]) -> str:
             (
                 record["task_id"],
                 str(record.get("sample", 1)),
+                short_recording(record),
                 record["task"].get("category", "-"),
                 record["stop_reason"] or "-",
                 str(calls),

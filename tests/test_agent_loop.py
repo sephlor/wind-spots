@@ -243,3 +243,21 @@ def test_a_reply_with_no_words_and_no_tool_call_is_not_an_answer():
     assert trajectory.final_answer is None
     # It stops there: the stand-in user has nothing to reply to.
     assert len(fake.asked) == 0
+
+
+def test_a_run_remembers_the_recording_it_was_given():
+    fake = FakeProvider([says("11 knots.")])
+
+    async def go():
+        async with Client(mcp) as client:
+            return await run_task(
+                {"id": "t1", "prompt": "wind?"},
+                provider=fake,
+                mcp_client=client,
+                max_user_turns=0,
+                forecasts={"name": "bay-afternoon", "recorded_at": "2026-10-07T22:00:00Z", "spots": 30},
+            )
+
+    trajectory = asyncio.run(go())
+
+    assert trajectory.to_dict()["forecasts"]["name"] == "bay-afternoon"

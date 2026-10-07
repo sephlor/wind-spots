@@ -47,9 +47,11 @@ def test_the_summary_has_a_row_per_run_and_totals():
     text = summary([record("a"), record("b", "alias", StopReason.ERROR)])
     lines = text.splitlines()
 
-    assert lines[0].split() == ["task", "sample", "category", "stop", "calls", "in", "out", "sec"]
-    assert lines[1].split() == ["a", "1", "exact", "final_answer", "1", "300", "30", "1.5"]
-    assert lines[2].split() == ["b", "1", "alias", "error", "1", "300", "30", "1.5"]
+    assert lines[0].split() == [
+        "task", "sample", "weather", "category", "stop", "calls", "in", "out", "sec"
+    ]
+    assert lines[1].split() == ["a", "1", "live", "exact", "final_answer", "1", "300", "30", "1.5"]
+    assert lines[2].split() == ["b", "1", "live", "alias", "error", "1", "300", "30", "1.5"]
     assert lines[3] == "2 runs: 1 error, 1 final_answer; 600 in / 60 out tokens"
 
 
@@ -69,3 +71,22 @@ def test_a_run_that_waited_says_so():
 
     assert "1 retry/retries, 21s waiting" in transcript(waited)
     assert "retry" not in transcript(record())
+
+
+def test_a_replayed_run_says_which_recording_it_saw():
+    replayed = record()
+    replayed["forecasts"] = {"name": "bay-afternoon", "recorded_at": "2026-10-07T22:00:00Z", "spots": 30}
+
+    assert "replay:bay-afternoon" in transcript(replayed).splitlines()[0]
+    assert "replay:" not in transcript(record()).splitlines()[0]
+
+
+def test_the_summary_names_the_recording_each_run_saw():
+    from agent_evals.show import short_recording
+
+    replayed = record()
+    replayed["forecasts"] = {"name": "2026-05-17-bay-strong-afternoon"}
+
+    assert short_recording(replayed) == "bay-strong-afternoon"
+    assert short_recording(record()) == "live"
+    assert "bay-strong-afternoon" in summary([replayed])
