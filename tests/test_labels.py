@@ -63,7 +63,7 @@ def test_a_good_run_can_carry_a_defect_it_got_away_with():
 
 
 def test_a_bad_run_carries_its_categories_and_the_run_it_came_from():
-    label = judge(run_record(), Answers("b", "4, fabricated_number", "called 4 kt a good day"))
+    label = judge(run_record(), Answers("b", "9, fabricated_number", "called 4 kt a good day"))
 
     assert label.verdict == "bad"
     assert label.categories == ["bad_verdict", "fabricated_number"]

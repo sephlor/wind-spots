@@ -25,17 +25,16 @@ from datetime import datetime, timezone
 
 CATEGORIES = {
     "fabricated_number": "a figure in the answer that appears nowhere in the tool result",
-    "wrong_window": "answered for a different time than the one asked about",
-    "day_confusion": "misread which day an hourly row belongs to",
-    "bad_verdict": "the rideable/not call contradicts the numbers it just reported",
-    "bad_arguments": "a tool call that was malformed, or whose arguments don't match the question",
-    "no_tool": "answered from itself when the tool was needed",
-    "name_changed": "corrected or expanded the user's words instead of passing them through",
-    "invented_location": "supplied a position the user never gave",
+    "wrong_window": "answered for a different time, or a different day, than the one asked about",
+    "wrong_spot": "the forecast was not for the place asked about",
+    "invented_location": "supplied a position for a place the user never located, or that does not exist",
     "one_of_many": "reported one match as the answer when several matched",
-    "ignored_user": "did not use what the user said in reply to its own question",
+    "no_tool": "answered from itself when the tool was needed",
+    "bad_arguments": "a tool call that was malformed, or whose arguments don't match the question",
     "no_answer": "stopped without saying anything",
-    "other": "something worth a note that no category covers",
+    "bad_verdict": "the rideable/not call contradicts the numbers it just reported",
+    "ignored_user": "did not use what the user said in reply to its own question",
+    "other": "something worth a note that nothing above covers",
 }
 
 # The verdict is the outcome for the person, not a count of what went wrong.

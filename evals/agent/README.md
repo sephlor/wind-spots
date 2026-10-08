@@ -316,9 +316,9 @@ enough of the run (task, sample, model, recording) to be read on its own. A
 trajectory already labelled is passed over, so this can be done in sittings.
 
 The categories were each named from a run that actually happened:
-`fabricated_number`, `wrong_window`, `day_confusion`, `bad_verdict`,
-`bad_arguments`, `no_tool`, `name_changed`, `invented_location`, `one_of_many`,
-`ignored_user`, `no_answer`, `other`.
+`fabricated_number`, `wrong_window`, `wrong_spot`, `invented_location`,
+`one_of_many`, `no_tool`, `bad_arguments`, `no_answer`, `bad_verdict`,
+`ignored_user`, `other`.
 
 Label before building anything that scores automatically. A judge tuned against
 labels it helped write agrees with itself, which measures nothing.
