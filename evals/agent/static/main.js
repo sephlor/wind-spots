@@ -57,7 +57,7 @@ function renderPane(p, side) {
     el("div", { class: "pane-head small" },
       side ? el("span", { class: "badge " + side }, SIDE_KEY[side]) : null,
       el("span", { title: p.file }, fileShort(p.file))),
-    renderDetail(p.record));
+    renderDetail(p.record, p.file));
 }
 
 function update() {
@@ -87,6 +87,7 @@ function update() {
   $("detail").replaceChildren(...panes);
   renderBar();
   renderTable();
+  renderLabelling();
 }
 
 // Run files are kept once read, by source and name.
@@ -105,7 +106,6 @@ async function openFile(name) {
   fillOptions($("weather"), records.map(weather), { atLeast: 2 });
   fillOptions($("verdict"), records.map(verdictOf), {
     text: (verdict) => (verdict === "-" ? "not labelled" : verdict),
-    atLeast: records.some((r) => labelsOf(r).length) ? 1 : Infinity,
   });
   fillOptions($("failure"), records.flatMap(failuresOf));
   renderTotals();

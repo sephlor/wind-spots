@@ -118,8 +118,8 @@ Beyond the steps themselves, it shows what the record carries about a run:
   why, and where a label has confirmed it, struck it or added one of its own
   (see [Failure modes](#failure-modes)).
 - **Labels**, read from `labels.jsonl` (or `--labels`): a verdict column and
-  filter, and on an open run the verdict and note (see
-  [Labelling](#labelling)).
+  filter, and on an open run the verdict and note, with the form to add one
+  (see [Labelling](#labelling)).
 - **The kind of question**, read off what the task expects: one spot, several,
   an ambiguous name, a place off the list, an unknown place, no spot named, no
   forecast needed, and whether it asks about a particular time. A column and
@@ -153,10 +153,9 @@ it answers only requests addressed to localhost.
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
 | `labels.py` | the one list of failure modes, the verdicts, and how a judgement is stored |
-| `label.py` | CLI: read trajectories one at a time and say what each got wrong |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
 | `store.py` | everything kept on disk, read and written in one place: runs, labels, tasks, and the pulled chat log and traffic log |
-| `viewer.py`, `static/` | a local web page over the store, for reading runs and chat conversations and what went wrong in them |
+| `viewer.py`, `static/` | a local web page over the store: read runs and chat conversations, and label them |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's
@@ -368,38 +367,50 @@ The chat page fills it in for every call.
 ## Labelling
 
 A stop reason says a run finished, not that it was any good: every failure
-found so far ends as `final_answer`. So runs are read and judged by hand.
+found so far ends as `final_answer`. So runs are read and judged by hand, in the
+viewer:
 
 ```bash
-.venv/bin/python -m evals.agent.label                    # the latest run
-.venv/bin/python -m evals.agent.label --task crissy-now  # one task
-.venv/bin/python -m evals.agent.label --tally            # what the labels say so far
+.venv/bin/python -m evals.agent.viewer
 ```
 
-Each trajectory is printed, then: good, bad, skip or quit. That verdict is about
-the person who asked -- good means they would be served, bad means it would
-mislead or waste them. Then categories, for whatever went wrong in the run,
-and a note.
+Under every run, and every exchange of a chat conversation, there is a form: a
+verdict, the failure modes, a note. The verdict is about the person who asked
+-- good means they would be served, bad means it would mislead or waste them.
+The failure modes are for whatever went wrong in the run, each shown with what
+it means.
 
-The two are separate questions, and both get asked whichever way the verdict
-went. A bad run needs at least one category. A good run takes them too, for a
-defect that never reached the person: `rio-vista-now` opened with a malformed
-call, `lon` sent as a list, and retried in the same turn, which is a real fault
-and a good answer. One axis has to throw one of those away. `--tally` counts the
-categories found in runs that still served separately, since a category that
-only ever appears there is one the agent recovers from.
+The form opens with what the program found already ticked. Leaving a tick
+confirms it. Clearing one strikes it: the label records it as `rejected`, a
+false alarm, which is how an expectation that is too strict shows up. Ticking
+another adds what the program did not or could not find; the three only a
+reader can tell are marked.
 
-Labels go to `evals/agent/labels.jsonl`, one line per trajectory, carrying
-enough of the run (task, sample, model, recording) to be read on its own. A
-trajectory already labelled is passed over, so this can be done in sittings.
+Verdict and failure modes are separate questions, and both get asked whichever
+way the verdict went. A bad run needs at least one failure mode. A good run
+takes them too, for a defect that never reached the person: `rio-vista-now`
+opened with a malformed call, `lon` sent as a list, and retried in the same
+turn, which is a real fault and a good answer. One axis has to throw one of
+those away. The tally, folded under the line that says how much of the open
+file is labelled, counts the failure modes found in runs that still served
+separately, since one that only ever appears there is one the agent recovers
+from.
 
-The categories were each named from a run that actually happened:
-`fabricated_number`, `wrong_window`, `wrong_spot`, `invented_location`,
-`one_of_many`, `no_tool`, `bad_arguments`, `no_answer`, `bad_verdict`,
-`ignored_user`, `other`.
+The same line says how many runs in the file are still unlabelled, and **Next
+unlabelled** opens the next one, so this can be done in sittings. The verdict
+filter has "not labelled" too.
 
-Label before building anything that scores automatically. A judge tuned against
-labels it helped write agrees with itself, which measures nothing.
+Labels for eval runs go to `evals/agent/labels.jsonl`, one line per label,
+carrying enough of the run (task, sample, model, recording) to be read on its
+own. Labelling a run again appends another line; the later one is the run's
+verdict and the earlier stays, shown as superseded. Labels for chat exchanges
+go to `chat-labels.jsonl` in the snapshot folder, outside the repo with the
+conversations they are about, and never into `labels.jsonl`. A label belongs to
+one exchange; there is no verdict on a conversation as a whole.
+
+Label before trusting anything that scores automatically. A judge tuned against
+labels it helped write agrees with itself, which measures nothing; the program
+here is measured against labels given before it existed.
 
 ## What to look for when you read a run
 

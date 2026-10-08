@@ -99,41 +99,6 @@ def current(labels: list[dict]) -> list[dict]:
     return list(latest.values())
 
 
-def already_labeled(labels: list[dict]) -> set[str]:
-    return {label["trajectory_id"] for label in labels}
-
-
-def unlabeled(records: list[dict], labels: list[dict]) -> list[dict]:
-    """The runs still waiting on a judgement, in the order they were run."""
-    done = already_labeled(labels)
-    return [record for record in records if record["trajectory_id"] not in done]
-
-
-def parse_categories(answer: str) -> list[str]:
-    """Categories from what was typed: numbers, names, or both, comma or space separated.
-
-    Raises ValueError naming anything it doesn't recognize, rather than
-    dropping it: a mistyped category is a label that quietly says less than the
-    person meant.
-    """
-    names = list(CATEGORIES)
-    chosen: list[str] = []
-    unknown: list[str] = []
-    for piece in answer.replace(",", " ").split():
-        if piece.isdigit() and 1 <= int(piece) <= len(names):
-            picked = names[int(piece) - 1]
-        elif piece in CATEGORIES:
-            picked = piece
-        else:
-            unknown.append(piece)
-            continue
-        if picked not in chosen:
-            chosen.append(picked)
-    if unknown:
-        raise ValueError(f"no such category: {', '.join(unknown)}")
-    return chosen
-
-
 def _by_count(counts: dict[str, int]) -> dict[str, int]:
     """Counts, commonest first."""
     return dict(sorted(counts.items(), key=lambda item: -item[1]))

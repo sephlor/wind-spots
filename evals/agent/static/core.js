@@ -24,6 +24,14 @@ const SOURCE_NAME = { eval: "Eval runs", chat: "Chat" };
 // Addresses are relative, so the page works wherever it is served from.
 const api = (path) => `api/${source}/${path}`;
 
+// Changes go as JSON, which is the only thing the server takes.
+async function sendJSON(method, url, body) {
+  const reply = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await reply.json().catch(() => ({}));
+  if (!reply.ok) throw new Error(answer.error || reply.status);
+  return answer;
+}
+
 async function getJSON(url) {
   const reply = await fetch(url);
   if (!reply.ok) throw new Error((await reply.json()).error || reply.status);

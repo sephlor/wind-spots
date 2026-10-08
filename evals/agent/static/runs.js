@@ -39,7 +39,7 @@ const COLUMNS = [
     show: (rs) => rs.some((r) => r.task.message != null) },
   { key: "weather", label: "weather", get: weather, wrap: true, show: (rs) => rs.some(recording) },
   { key: "kind", label: "kind", get: (r) => r.kind ?? "-", wrap: true, show: (rs) => rs.some((r) => r.kind) },
-  { key: "verdict", label: "verdict", get: verdictOf, show: (rs) => rs.some((r) => labelsOf(r).length) },
+  { key: "verdict", label: "verdict", get: verdictOf },
   { key: "failures", label: "failures", get: failureText, wrap: true },
   { key: "stop", label: "stop", get: (r) => r.stop_reason ?? "-" },
   { key: "calls", label: "calls", get: calls, num: true },
@@ -145,13 +145,6 @@ function renderTotals() {
   if (retries || waited) parts.push(`${retryCount(retries)}, ${seconds(waited)} waiting`);
   const looked = records.filter((r) => findingsOf(r).length || labelsOf(r).length);
   if (looked.length) parts.push(`a failure found in ${looked.filter((r) => failuresOf(r).length).length} of ${looked.length}`);
-  const labelled = records.filter((r) => labelsOf(r).length);
-  if (labelled.length) {
-    const verdicts = {};
-    for (const r of labelled) verdicts[verdictOf(r)] = (verdicts[verdictOf(r)] ?? 0) + 1;
-    const split = Object.entries(verdicts).sort().map(([verdict, n]) => `${n} ${verdict}`).join(", ");
-    parts.push(`${labelled.length} labelled: ${split}`);
-  }
   $("totals").textContent = parts.join("; ");
 }
 

@@ -18,15 +18,21 @@ folder, and the chat log from the snapshot folder `scripts/pull_logs.py`
 writes (--data, or WIND_DATA, or ~/wind-data). --runs, --labels and --tasks
 point the first of those somewhere else, for looking at a copy.
 
-It listens on this machine only and has no login, so it answers only requests
-addressed to localhost. The page is a few static files with no build step, and
-everything it shows comes from the routes under /api/:
+A run or a chat exchange is labelled where it is read: a verdict, the
+failure modes that apply, a note. Labels are appended to the source's own file,
+so chat labels stay with the private data and never reach labels.jsonl.
 
-    GET /api/sources                    which sources there are, and where they read from
-    GET /api/<source>/runs              each run file, newest first, with what's in it
-    GET /api/<source>/runs/<name>       every trajectory in that file, as a JSON array, each with the
+It listens on this machine only and has no login, so it answers only requests
+addressed to localhost, and takes changes only as JSON, which a form on
+another site cannot send. The page is a few static files with no build step,
+and everything it shows comes from the routes under /api/:
+
+    GET  /api/sources                   which sources there are, and where they read from
+    GET  /api/<source>/runs             each run file, newest first, with what's in it
+    GET  /api/<source>/runs/<name>      every trajectory in that file, as a JSON array, each with the
                                         failure modes grade.py looked for in it and which it found
-    GET /api/<source>/labels            every label, the tally, and what the words mean
+    GET  /api/<source>/labels           every label, the tally, and what the words mean
+    POST /api/<source>/labels           label one trajectory
 """
 
 import argparse
@@ -87,6 +93,28 @@ class FreshStaticFiles(StaticFiles):
         return response
 
 
+class NotJSON(Exception):
+    """A change arrived as something other than a JSON object."""
+
+
+async def json_body(request: Request) -> dict:
+    """The body of a request that changes something.
+
+    Only JSON is taken. A page on another site can make a browser post a form
+    here, but not JSON without asking first, and nothing here answers that
+    question with a yes.
+    """
+    if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+        raise NotJSON
+    try:
+        body = await request.json()
+    except ValueError:
+        raise Rejected("The body is not JSON.") from None
+    if not isinstance(body, dict):
+        raise Rejected("The body is not a JSON object.")
+    return body
+
+
 def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
     def source_of(request: Request) -> Source:
         source = store.source(request.path_params["source"])
@@ -140,6 +168,26 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
     async def labels(request: Request) -> Response:
         return JSONResponse(labels_of(source_of(request)))
 
+    async def add_label(request: Request) -> Response:
+        source = source_of(request)
+        body = await json_body(request)
+        if unknown := body.keys() - {"run", "trajectory_id", "verdict", "categories", "rejected", "note"}:
+            raise Rejected(f"unknown field {', '.join(sorted(unknown))}")
+        if missing := {"run", "trajectory_id", "verdict"} - body.keys():
+            raise Rejected(f"missing {', '.join(sorted(missing))}")
+        label = source.add_label(
+            run=str(body["run"]),
+            trajectory_id=str(body["trajectory_id"]),
+            verdict=body["verdict"],
+            categories=body.get("categories", []),
+            rejected=body.get("rejected", []),
+            note=body.get("note", ""),
+        )
+        return JSONResponse({"label": label, "tally": source.tally()}, status_code=201)
+
+    async def not_json(request: Request, exc: Exception) -> Response:
+        return JSONResponse({"error": "Send application/json."}, status_code=415)
+
     async def rejected(request: Request, exc: Exception) -> Response:
         return JSONResponse({"error": str(exc)}, status_code=404 if str(exc) == "No such source." else 400)
 
@@ -152,11 +200,12 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
             Route("/api/sources", sources),
             Route("/api/{source}/runs", runs),
             Route("/api/{source}/runs/{name}", run),
-            Route("/api/{source}/labels", labels),
+            Route("/api/{source}/labels", labels, methods=["GET"]),
+            Route("/api/{source}/labels", add_label, methods=["POST"]),
             Mount("/static", FreshStaticFiles(directory=STATIC)),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=hosts)],
-        exception_handlers={Rejected: rejected, 404: not_found},
+        exception_handlers={Rejected: rejected, NotJSON: not_json, 404: not_found},
     )
 
 

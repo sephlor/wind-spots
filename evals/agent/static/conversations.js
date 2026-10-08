@@ -106,6 +106,7 @@ function renderExchange(r) {
       el("span", { class: "faint" }, cost),
       el("span", { class: "faint" }, r.trajectory_id)),
     labelsOf(r).map(renderLabel),
+    renderLabelForm(r, $("file").value),
     renderFindings(r),
     r.steps.map(renderStep),
     r.error ? el("pre", { class: "stop error" }, r.error) : null);

@@ -337,8 +337,16 @@ sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots ord
 ```
 
 The viewer's Chat tab reads `latest/` (see
-[evals/agent/README.md](evals/agent/README.md)) and shows each conversation as
-one chat.
+[evals/agent/README.md](evals/agent/README.md)). It shows each conversation as
+one chat, and has a form under each exchange to label it. Those labels stay in this folder, beside the
+snapshots and never in the repo:
+
+```
+~/wind-data/chat-labels.jsonl    # labels given to chat exchanges
+```
+
+The file is not on the server, so a pull never touches it, and nothing else
+backs it up.
 
 [Datasette](https://datasette.io) is stock and listens on localhost only. Every
 table and view above appears in it, and the `call_id` columns link a call to

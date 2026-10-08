@@ -106,6 +106,21 @@ main.chat #bar, body.chat #bar { display: none; }
 .label .failure { margin-top: .2rem; }
 .label .note { margin-top: .35rem; white-space: pre-wrap; }
 .step.model .who .slow { color: var(--warn); opacity: 1; }
+.label.superseded { opacity: .55; }
+#labelling { margin: -.2rem 0 .7rem; font-size: 14px; }
+#labelling summary { cursor: pointer; }
+#labelling .next { margin-left: .6rem; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 6px; background: none; }
+#labelling table { width: auto; margin: .4rem 0 .2rem; }
+#labelling td, #labelling th { border-bottom: none; padding: .1rem .75rem .1rem 0; white-space: normal; cursor: default; position: static; }
+form.label-form { margin: .5rem 0 1rem; padding: .5rem .75rem; border: 1px dashed var(--line); border-radius: 6px; font-size: 14px; }
+form.label-form fieldset { border: none; margin: 0 0 .4rem; padding: 0; }
+form.label-form legend { padding: 0; font-size: 12px; font-weight: 700; letter-spacing: .04em; opacity: .7; }
+form.label-form label { display: block; margin: .1rem 0; }
+form.label-form label .means { opacity: .7; }
+form.label-form textarea { width: 100%; min-height: 3.2rem; font: inherit; padding: .3rem .4rem; }
+form.label-form .save { padding: .25rem .8rem; border: 1px solid transparent; border-radius: 6px; background: var(--left); color: #fff; }
+form.label-form .problem { color: var(--bad); margin-left: .6rem; }
+details.relabel > summary { font-size: .85rem; opacity: .75; margin: -.5rem 0 .75rem; }
 .findings { margin: .5rem 0 1rem; padding: .5rem .75rem; border-radius: 6px; border: 1px solid var(--line); font-size: 14px; }
 .findings .who { font-size: 12px; font-weight: 700; letter-spacing: .04em; opacity: .7; margin-bottom: .15rem; }
 .findings .finding { margin-top: .15rem; }

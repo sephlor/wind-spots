@@ -111,6 +111,80 @@ def test_no_labels_file_is_no_labels(http):
     assert http.get("/api/eval/labels").json()["labels"] == []
 
 
+@pytest.fixture
+def graded(folders):
+    path = folders / "graded" / "20260201T000000Z.jsonl"
+    path.write_text(
+        json.dumps({"trajectory_id": "one", "task_id": "crissy-now", "model": "flash"}) + "\n"
+        + json.dumps({"trajectory_id": "two", "task_id": "kite-size", "model": "flash"}) + "\n"
+    )
+    return path.name
+
+
+def test_a_label_is_saved_to_its_own_sources_file_and_counted(http, folders, graded):
+    (folders / "data" / "latest" / "chat.jsonl").write_text(json.dumps({"trajectory_id": "c1", "task_id": "s1"}) + "\n")
+
+    reply = http.post("/api/eval/labels", json={
+        "run": graded, "trajectory_id": "one", "verdict": "bad", "categories": ["no_tool"], "note": "guessed"})
+    chat = http.post("/api/chat/labels", json={"run": "chat.jsonl", "trajectory_id": "c1", "verdict": "good"})
+
+    assert (reply.status_code, chat.status_code) == (201, 201)
+    assert reply.json()["label"]["task_id"] == "crissy-now"
+    assert reply.json()["tally"] == {"labeled": 1, "verdicts": {"bad": 1}, "categories": {"no_tool": 1}, "harmless": {}}
+    [saved] = [json.loads(line) for line in (folders / "labels.jsonl").read_text().splitlines()]
+    assert (saved["trajectory_id"], saved["verdict"], saved["note"], saved["run"]) == ("one", "bad", "guessed", graded)
+    # A chat label goes with the private data, never into the repo's labels.
+    [private] = [json.loads(line) for line in (folders / "data" / "chat-labels.jsonl").read_text().splitlines()]
+    assert private["trajectory_id"] == "c1"
+    assert http.get("/api/eval/labels").json()["labels"] == [saved]
+
+
+def test_a_label_records_what_the_reader_struck_from_what_was_found(http, folders, graded):
+    reply = http.post("/api/eval/labels", json={
+        "run": graded, "trajectory_id": "one", "verdict": "good", "categories": ["bad_verdict"], "rejected": ["wrong_window"]})
+
+    assert reply.status_code == 201
+    assert (reply.json()["label"]["categories"], reply.json()["label"]["rejected"]) == (["bad_verdict"], ["wrong_window"])
+    assert http.get("/api/eval/labels").json()["human_only"] == ["bad_verdict", "ignored_user", "other"]
+
+
+def test_labelling_again_supersedes_and_the_tally_follows(http, graded):
+    http.post("/api/eval/labels", json={"run": graded, "trajectory_id": "one", "verdict": "bad", "categories": ["no_tool"]})
+    reply = http.post("/api/eval/labels", json={"run": graded, "trajectory_id": "one", "verdict": "good", "categories": ["no_tool"]})
+
+    assert len(http.get("/api/eval/labels").json()["labels"]) == 2
+    assert reply.json()["tally"] == {"labeled": 1, "verdicts": {"good": 1}, "categories": {"no_tool": 1}, "harmless": {"no_tool": 1}}
+
+
+@pytest.mark.parametrize(
+    "body, problem",
+    [
+        ({"verdict": "bad", "categories": []}, "at least one failure mode"),
+        ({"verdict": "good", "categories": ["invented"]}, "no such failure mode"),
+        ({"verdict": "good", "trajectory_id": "nine"}, "no trajectory nine"),
+        ({"verdict": "good", "extra": 1}, "unknown field extra"),
+        ({}, "missing verdict"),
+    ],
+)
+def test_a_label_that_makes_no_sense_is_a_400_that_says_why(http, folders, graded, body, problem):
+    reply = http.post("/api/eval/labels", json={"run": graded, "trajectory_id": "one", **body})
+
+    assert reply.status_code == 400 and problem in reply.json()["error"]
+    assert not (folders / "labels.jsonl").exists()
+
+
+def test_a_change_is_only_taken_as_json(http, folders, graded):
+    """So another site's form cannot label a run on someone's behalf."""
+    fields = {"run": graded, "trajectory_id": "one", "verdict": "good"}
+
+    as_form = http.post("/api/eval/labels", data=fields)
+    as_text = http.post("/api/eval/labels", content=json.dumps(fields), headers={"content-type": "text/plain"})
+    not_an_object = http.post("/api/eval/labels", json=[fields])
+
+    assert (as_form.status_code, as_text.status_code, not_an_object.status_code) == (415, 415, 400)
+    assert not (folders / "labels.jsonl").exists()
+
+
 def test_a_run_is_served_with_what_was_looked_for_in_it_and_what_was_found(http, folders):
     (folders / "tasks.jsonl").write_text(json.dumps({
         "id": "coyote-6pm", "prompt": "p", "notes": "n",

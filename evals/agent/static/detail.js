@@ -29,16 +29,20 @@ function renderStep(step) {
   return el("pre", {}, JSON.stringify(step, null, 2));
 }
 
-function renderLabel(label) {
-  return el("div", { class: "label " + label.verdict },
+function renderLabel(label, index, all) {
+  // The last label given is the one that stands; earlier ones stay to be read.
+  const superseded = all && index < all.length - 1;
+  return el("div", { class: `label ${label.verdict}` + (superseded ? " superseded" : "") },
     el("div", { class: "who" },
       el("span", { class: "plain" }, "LABEL · "),
       el("span", { class: "verdict " + label.verdict }, label.verdict),
       el("span", { class: "plain" },
+        superseded ? " · superseded" : "",
         labelInfo.verdicts[label.verdict] ? ` · ${labelInfo.verdicts[label.verdict]}` : "",
         label.labeled_at ? ` · ${when(label.labeled_at, DAY_TIME)}` : "")),
     (label.categories ?? []).map((category) => el("div", { class: "failure" },
       el("code", {}, category), labelInfo.categories[category] ? ` ${labelInfo.categories[category]}` : "")),
+    (label.rejected ?? []).length ? el("div", { class: "failure small" }, "struck as not there: " + label.rejected.join(", ")) : null,
     label.note ? el("div", { class: "note" }, label.note) : null);
 }
 
@@ -60,7 +64,7 @@ function waitingFact(r) {
   return parts.join(" · ");
 }
 
-function renderDetail(r) {
+function renderDetail(r, file) {
   const task = r.task;
   const facts = [
     ["kind", r.kind], ["prompt", task.prompt], ["notes", task.notes],
@@ -72,6 +76,7 @@ function renderDetail(r) {
   return [
     el("h2", {}, r.task_id + ((r.sample ?? 1) > 1 ? `  #${r.sample}` : "")),
     labelsOf(r).map(renderLabel),
+    renderLabelForm(r, file),
     renderFindings(r),
     el("dl", {}, facts.map(([key, value]) => [el("dt", {}, key), el("dd", {}, value)])),
     el("details", {}, el("summary", { class: "small" }, "system prompt"), el("pre", {}, r.system_prompt)),
