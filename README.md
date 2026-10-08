@@ -21,6 +21,7 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, and the demo page's routes. |
 | `evals/resolver/` | The resolver eval set and harness (see [evals/resolver/README.md](evals/resolver/README.md)). |
 | `evals/agent/` | The agent trajectory harness: runs a model against the tool over a task set, records each run, and labels what went wrong (see [evals/agent/README.md](evals/agent/README.md)). |
+| `scripts/pull_logs.py` | Copies the chat log and a consistent snapshot of the traffic log from the server to this machine (see [Reading the logs locally](#reading-the-logs-locally)). |
 | `datasette/` | Stock [Datasette](https://datasette.io), read-only, for browsing the traffic log (see [Traffic log](#traffic-log)). |
 | `authgate/` | A single-admin login gate in front of Datasette. No dashboard, no database access of its own -- see [Deployment](#deployment). |
 
@@ -291,10 +292,66 @@ with no database access at all, sitting entirely in front of it as a
 redirects to `/datasette/` -- Datasette's own routing needs the slash.
 
 Unlike everything else, **this file cannot be regenerated.** It lives on the
-`winddata` volume, never in the image, and there is currently no backup. One
-volume, one box.
+`winddata` volume, never in the image, and the only backup is the snapshots
+below. One volume, one box.
 
 `TRAFFIC_LOG=off` disables it; `TRAFFIC_LOG=<path>` sends it elsewhere.
+
+### Reading the logs locally
+
+The server answers people and writes down what happened; reading it is done on
+a development machine. `scripts/pull_logs.py` copies the two files that cannot
+be regenerated, the traffic log and the [chat page](#chat-page)'s log, into a
+dated folder and points `latest` at it:
+
+```bash
+.venv/bin/python scripts/pull_logs.py --host <ssh host>   # or set WIND_VPS
+```
+
+```
+~/wind-data/2026-10-08/chat.jsonl    # every chat exchange, one trajectory per line
+~/wind-data/2026-10-08/traffic.db    # the traffic log
+~/wind-data/latest -> 2026-10-08
+```
+
+It needs ssh to the server and nothing else. The chat log is append-only and
+copied as it stands; the traffic log may be mid-write, so SQLite's own backup
+makes a consistent copy inside the container and that is what comes back. Both
+are checked on arrival, and `latest` moves only when both are whole. Each pull
+says how much was added since the one before, and says so loudly if a log got
+shorter, which means the server's copy was replaced or lost. `--dir` names the
+checkout on the server (default `wind-spots`) and `--dest` the folder here
+(default `~/wind-data`, outside the repo on purpose: these are real people's
+questions).
+
+Then read them with what is already here:
+
+```bash
+.venv/bin/python -m evals.agent.viewer --runs ~/wind-data/latest   # chat exchanges, turn by turn
+sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots order by rowid desc limit 20"
+```
+
+Every pull is a full copy, so the dated folders are also the backup. To take
+one a day on a Mac, save this as
+`~/Library/LaunchAgents/com.wind-spots.pull-logs.plist` with the two paths and
+the host filled in, then `launchctl load` it. A day the machine is asleep is
+skipped, and the next pull has everything anyway.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.wind-spots.pull-logs</string>
+  <key>ProgramArguments</key><array>
+    <string>/path/to/wind-spots/.venv/bin/python</string>
+    <string>/path/to/wind-spots/scripts/pull_logs.py</string>
+    <string>--host</string><string>your-ssh-host</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/wind-pull-logs.log</string>
+  <key>StandardErrorPath</key><string>/tmp/wind-pull-logs.log</string>
+</dict></plist>
+```
 
 ## Deployment
 
