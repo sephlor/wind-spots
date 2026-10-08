@@ -98,9 +98,14 @@ forecast is `current` (conditions now, with the spot's local date and time),
 for. The date on a row is what keeps tomorrow's 08:00 from reading as today's.
 
 `start` and `hours` say which rows come back: `hours` rows beginning at
-`start`, a local date (`2026-05-18`, the start of that day) or date and time
-(`2026-05-18T08:00`) with no zone, since it is read in each spot's own time.
-Left out, the rows begin now. Anything else is refused with what is accepted.
+`start`. A caller usually does not know what day it is at the spot, so `start`
+takes the day by name: `today` or `tomorrow`, with an optional time or part of
+the day (`tomorrow 08:00`, `tomorrow morning`, `today 18:00`, or just `18:00`
+or `evening` for today). Morning starts at 06:00, afternoon at 12:00, evening
+at 17:00 and night at 20:00. It also takes a local date (`2026-05-18`, the
+start of that day) or date and time (`2026-05-18T08:00`). Either way it is read
+in each spot's own time and takes no zone. Left out, the rows begin now.
+Anything else is refused with what is accepted.
 `hours` defaults to 6; `FORECAST_DEFAULT_HOURS` changes that.
 
 The data reaches about two days, today and tomorrow from local midnight

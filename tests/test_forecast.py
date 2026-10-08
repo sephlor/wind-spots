@@ -182,12 +182,39 @@ def test_start_is_read_as_a_local_date_or_date_and_time(given, read):
     assert parse_start(given) == read
 
 
-@pytest.mark.parametrize("given", ["tomorrow", "08:00", "2026-13-40", "next friday", "2026-08-28T08:00Z", "2026-08-28T08:00+02:00"])
-def test_a_start_that_is_not_a_local_date_or_time_is_refused_with_what_is_accepted(given):
+@pytest.mark.parametrize("given", ["2026-13-40", "next friday", "this weekend", "25:00", "tomorrow 8am",
+                                   "2026-08-28T08:00Z", "2026-08-28T08:00+02:00"])
+def test_a_start_that_cannot_be_read_is_refused_with_what_is_accepted(given):
     from app.forecast import parse_start
 
-    with pytest.raises(ValueError, match="local date"):
+    with pytest.raises(ValueError, match='"today" or "tomorrow".*local date'):
         parse_start(given)
+
+
+@pytest.mark.parametrize(
+    "given, first",
+    [
+        ("tomorrow", "2026-08-28T00:00"),
+        ("tomorrow 08:00", "2026-08-28T08:00"),
+        ("tomorrowT08:00", "2026-08-28T08:00"),
+        ("Tomorrow morning", "2026-08-28T06:00"),
+        ("tomorrow afternoon", "2026-08-28T12:00"),
+        ("18:00", "2026-08-27T18:00"),
+        ("today 18:00", "2026-08-27T18:00"),
+        ("todayT18:00", "2026-08-27T18:00"),
+        ("evening", "2026-08-27T17:00"),
+        ("today", "2026-08-27T14:00"),           # today on its own is now
+        ("9:00", "2026-08-27T09:00"),
+    ],
+)
+def test_start_can_name_the_day_since_a_caller_does_not_know_the_date(given, first):
+    """Asked about tomorrow morning, a model with no clock guessed a date and
+    got the year wrong. Named days are read against the spot's own time."""
+    from app.forecast import parse_start
+
+    forecast = _run(_ok, hours=2, start=parse_start(given))
+
+    assert forecast.hourly[0].time == first
 
 
 def test_hours_argument_bounds_the_slice():

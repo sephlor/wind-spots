@@ -3,7 +3,8 @@ Get wind forecasts for lat/long from Open-Meteo.
 """
 
 import os
-from datetime import datetime
+import re
+from datetime import datetime, timedelta
 
 import httpx
 
@@ -82,27 +83,71 @@ class Forecast:
     available_to: str
 
 
-def parse_start(value: str | None) -> str | None:
-    """A caller's `start` as a local stamp, or None for "now".
+# A caller does not know what day it is where the spot is. Asked about
+# "tomorrow morning" it can only guess a date, and guesses the wrong year. So
+# `start` also takes the words a person would use, and they are turned into a
+# date here, against the spot's own clock.
+DAYS = {"today": 0, "tomorrow": 1}
+PARTS_OF_DAY = {"morning": "06:00", "afternoon": "12:00", "evening": "17:00", "night": "20:00"}
+RELATIVE = re.compile(
+    r"(?:(?P<day>today|tomorrow)(?:\s+(?:at\s+)?|[t,]\s*(?=\d)|$))?"
+    r"(?:(?P<part>morning|afternoon|evening|night)|(?P<clock>\d{1,2}:\d{2}))?",
+    re.IGNORECASE,
+)
 
-    Takes a date ("2026-05-18", meaning the start of that day) or a date and
-    time ("2026-05-18T08:00", or with a space). It is local to whichever spot
-    it is applied to, so it carries no zone, and one that names a zone is
-    refused rather than quietly read as local. Raises ValueError saying what
-    is accepted.
+ACCEPTED = (
+    '"today" or "tomorrow", optionally with a time or part of the day ("tomorrow 08:00", '
+    '"tomorrow morning", "18:00"), or a local date or date and time ("2026-05-18", "2026-05-18T08:00")'
+)
+
+
+def parse_start(value: str | None) -> str | None:
+    """A caller's `start`, checked and put in one form, or None for "now".
+
+    Takes a local date ("2026-05-18", the start of that day), a local date and
+    time ("2026-05-18T08:00", or with a space), or a day by name with an
+    optional time or part of the day: "tomorrow", "tomorrow 08:00", "today
+    18:00", "tomorrow morning", and a bare "18:00" or "evening" for today.
+    Named days come back as "+<days>d" with an optional "T<HH:MM>", to be
+    turned into a date by `resolve_start` once the spot's own time is known.
+    "today" on its own is now.
+
+    It is local to whichever spot it is applied to, so it carries no zone, and
+    one that names a zone is refused rather than quietly read as local. Raises
+    ValueError saying what is accepted.
     """
-    if value is None or not str(value).strip():
+    text = str(value).strip() if value is not None else ""
+    if not text:
         return None
-    accepted = 'a local date like "2026-05-18" or date and time like "2026-05-18T08:00"'
+    named = RELATIVE.fullmatch(text)
+    if named and (named["day"] or named["part"] or named["clock"]):
+        days = DAYS[(named["day"] or "today").lower()]
+        clock = PARTS_OF_DAY.get((named["part"] or "").lower()) or named["clock"]
+        if clock is None:
+            return "+1dT00:00" if days else None
+        try:
+            clock = datetime.strptime(clock, "%H:%M").strftime("%H:%M")
+        except ValueError:
+            raise ValueError(f"start must be {ACCEPTED}; got {value!r}") from None
+        return f"+{days}dT{clock}"
     try:
-        moment = datetime.fromisoformat(str(value).strip())
+        moment = datetime.fromisoformat(text)
     except ValueError:
-        raise ValueError(f"start must be {accepted}; got {value!r}") from None
+        raise ValueError(f"start must be {ACCEPTED}; got {value!r}") from None
     if moment.tzinfo is not None:
         raise ValueError(
-            f"start is local to the spot and takes no time zone; give {accepted}, got {value!r}"
+            f"start is local to the spot and takes no time zone; give {ACCEPTED}, got {value!r}"
         )
     return moment.strftime(STAMP)
+
+
+def resolve_start(start: str, now: str) -> str:
+    """A parsed `start` as a local stamp, given the spot's own "now"."""
+    if not start.startswith("+"):
+        return start
+    days, clock = start[1:].split("dT")
+    day = datetime.strptime(now[:10], "%Y-%m-%d") + timedelta(days=int(days))
+    return f"{day:%Y-%m-%d}T{clock}"
 
 
 def open_meteo_client() -> httpx.AsyncClient:
@@ -209,7 +254,7 @@ async def fetch_forecast(
         # The hourly array always starts at local midnight. Stamps compare as
         # text, so the first slot at or after the hour asked for is found by
         # its "YYYY-MM-DDTHH", in the spot's own time with no zone arithmetic.
-        begin = (start or current["time"])[:13]
+        begin = (resolve_start(start, current["time"]) if start else current["time"])[:13]
         first = next((i for i, stamp in enumerate(times) if stamp[:13] >= begin), len(times))
         if start is not None and begin < times[0][:13]:
             first = len(times)

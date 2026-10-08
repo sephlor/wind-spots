@@ -371,6 +371,16 @@ def test_a_bare_date_starts_at_the_beginning_of_that_day_and_no_start_means_now(
     assert [row.time for row in now.forecasts[0].forecast.hourly] == ["2026-05-17T11:00", "2026-05-17T12:00"]
 
 
+def test_the_tool_takes_tomorrow_morning_in_those_words(strong):
+    """Each spot reads the words against its own clock, with no date from the caller."""
+    response = asyncio.run(strong.get_wind_forecast(spots=["Sherman Island", "Lake Garda"], start="tomorrow morning", hours=3))
+
+    bay, garda = response.forecasts
+    assert [row.time for row in bay.forecast.hourly] == ["2026-05-18T06:00", "2026-05-18T07:00", "2026-05-18T08:00"]
+    assert garda.forecast.hourly[0].time[11:] == "06:00"
+    assert garda.forecast.hourly[0].time[:10] > garda.forecast.current.time[:10]
+
+
 def test_a_time_beyond_the_data_returns_no_rows_and_says_where_the_data_ends(strong):
     response = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="2026-05-22", hours=6))
 
@@ -386,11 +396,11 @@ def test_a_start_the_tool_cannot_read_is_an_error_the_model_can_act_on(strong):
         async with Client(strong.mcp) as client:
             return await client.call_tool("get_wind_forecast", arguments)
 
-    refused = asyncio.run(call({"spots": ["Coyote Point"], "start": "tomorrow morning"}))
+    refused = asyncio.run(call({"spots": ["Coyote Point"], "start": "next friday"}))
     served = asyncio.run(call({"spots": ["Coyote Point"], "start": "2026-05-17T18:00", "hours": 1}))
 
     assert refused.is_error
-    assert "local date" in refused.content[0].text and "2026-05-18T08:00" in refused.content[0].text
+    assert "local date" in refused.content[0].text and "tomorrow 08:00" in refused.content[0].text
     [row] = served.structured_content["forecasts"][0]["forecast"]["hourly"]
     assert row["time"] == "2026-05-17T18:00"
     assert served.structured_content["forecasts"][0]["forecast"]["available_to"] == "2026-05-18T23:00"
