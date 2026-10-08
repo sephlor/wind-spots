@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent runs</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<header>
+  <h1>Agent runs</h1>
+  <select id="file" aria-label="Run file"></select>
+</header>
+
+<p id="about" class="small"></p>
+<p id="totals" class="small"></p>
+
+<div class="filters">
+  <select id="kind" aria-label="Kind of question"><option value="">every kind of question</option></select>
+  <select id="weather" aria-label="Weather"><option value="">every recording</option></select>
+  <select id="verdict" aria-label="Verdict"><option value="">every verdict</option></select>
+  <select id="failure" aria-label="Failure mode"><option value="">every failure mode</option></select>
+  <select id="stop" aria-label="Stop reason"><option value="">every stop reason</option></select>
+  <input id="search" type="search" placeholder="task id or text" aria-label="Search">
+  <span id="shown" class="small"></span>
+</div>
+
+<div id="bar"></div>
+
+<main id="main">
+  <div class="table">
+    <table>
+      <thead><tr id="head"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  <div id="rows-splitter" class="splitter" role="separator" aria-orientation="horizontal" tabindex="0"
+       title="Drag to resize; double-click to reset" aria-label="resize the table and the comparison"></div>
+  <section id="detail"></section>
+</main>
+
+<script src="static/core.js"></script>
+<script src="static/runs.js"></script>
+<script src="static/detail.js"></script>
+<script src="static/failures.js"></script>
+<script src="static/main.js"></script>
+</body>
+</html>

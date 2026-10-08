@@ -90,6 +90,15 @@ def append(path: pathlib.Path, label: Label) -> None:
         sink.write(label.to_json() + "\n")
 
 
+def current(labels: list[dict]) -> list[dict]:
+    """Each trajectory's latest label. A trajectory read twice keeps both
+    lines in the file, and the later one is its verdict."""
+    latest: dict[str, dict] = {}
+    for label in labels:
+        latest[label["trajectory_id"]] = label
+    return list(latest.values())
+
+
 def already_labeled(labels: list[dict]) -> set[str]:
     return {label["trajectory_id"] for label in labels}
 

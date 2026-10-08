@@ -14,14 +14,10 @@ import pathlib
 import re
 import sys
 
-RUNS = pathlib.Path(__file__).resolve().parent / "runs"
+from evals.agent.store import RUNS, read_runs
 
 # How much of a tool result to show unless --full. The saved record keeps all of it.
 PREVIEW_CHARS = 400
-
-
-def read_runs(path: pathlib.Path) -> list[dict]:
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
 def transcript(record: dict, full: bool = False) -> str:

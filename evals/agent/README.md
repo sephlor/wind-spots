@@ -95,35 +95,40 @@ the two sides, to resize them; double-click a handle to reset it:
 .venv/bin/python -m evals.agent.viewer                         # opens http://127.0.0.1:8765
 .venv/bin/python -m evals.agent.viewer --port 0                # any free port
 .venv/bin/python -m evals.agent.viewer --no-browser            # print the address only
-.venv/bin/python -m evals.agent.viewer --runs ~/chat-logs      # some other folder of run files
+.venv/bin/python -m evals.agent.viewer --data ~/somewhere-else # another folder of pulled snapshots
 ```
 
 Each run file in the dropdown is labeled with when it started, the model, how
 many tasks and samples it covers, and any runs that ended in `error`, `quota`
-or `max_turns`. It lists `runs/` and `graded/` together unless `--runs` names
-other folders.
+or `max_turns`. It lists `runs/` and `graded/` together; `--runs`, `--labels`
+and `--tasks` point it at copies instead.
 
 Beyond the steps themselves, it shows what the record carries about a run:
 
-- **Labels**, read from `labels.jsonl` (or `--labels`): a verdict column, a
-  filter by verdict and by failure category, and on an open run the verdict,
-  each category with what it means, and the note.
+- **What went wrong**: a failures column and a filter by failure mode. On an
+  open run, every failure mode that was looked for, whether it was found and
+  why, and where a label has confirmed it, struck it or added one of its own
+  (see [Failure modes](#failure-modes)).
+- **Labels**, read from `labels.jsonl` (or `--labels`): a verdict column and
+  filter, and on an open run the verdict and note (see
+  [Labelling](#labelling)).
+- **The kind of question**, read off what the task expects: one spot, several,
+  an ambiguous name, a place off the list, an unknown place, no spot named, no
+  forecast needed, and whether it asks about a particular time. A column and
+  a filter.
 - **The recording** a run was graded against, or `live`: a column and a filter
   when a file holds more than one, and the recording's name, when it was made
   and how many spots it covers on an open run.
 - **Time and retries**: columns for retries and seconds spent waiting, and on
   each model call how long it took, how many attempts it needed and how long it
   waited. A run that was slow because it sat out a rate limit reads that way.
-- **Chat exchanges**: the chat page's log is in the same format, so a file of
-  it shows the conversation each line belongs to and which message it was.
 
 A column or filter appears only when the open file has something to put in it,
 so an old run file looks as it always did.
 
-It uses the standard library only and listens on localhost unless `--host`
-says otherwise. It has no login of its own, so `--host` is for running it
-behind something that does: the page asks for everything by relative address,
-and works unchanged under a proxy's path prefix.
+It is a small Starlette app over `store.py`, with a page made of a few static
+files and no build step. It listens on this machine only and has no login, so
+it answers only requests addressed to localhost.
 
 ## How the pieces fit
 
@@ -142,7 +147,8 @@ and works unchanged under a proxy's path prefix.
 | `labels.py` | the one list of failure modes, the verdicts, and how a judgement is stored |
 | `label.py` | CLI: read trajectories one at a time and say what each got wrong |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
-| `viewer.py`, `viewer.html` | a web page for browsing saved run files, their labels, and the chat log |
+| `store.py` | everything kept on disk, read and written in one place: runs, labels, tasks, and the pulled chat log and traffic log |
+| `viewer.py`, `static/` | a local web page over the store, for reading run files and what went wrong in each run |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's

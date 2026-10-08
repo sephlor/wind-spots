@@ -31,7 +31,6 @@ import logging
 import os
 import pathlib
 import sys
-from datetime import datetime, timezone
 
 # The server builds its traffic log on import; keep agent runs out of it unless asked.
 os.environ.setdefault("TRAFFIC_LOG", "off")
@@ -48,13 +47,11 @@ from evals.agent.gemini import GeminiProvider  # noqa: E402
 from evals.agent.openai_chat import DEFAULT_BASE_URL, OpenAIChatProvider  # noqa: E402
 from evals.agent.tasks import BadTasks, Task, load_tasks  # noqa: E402
 from evals.agent.show import summary, transcript  # noqa: E402
+from evals.agent.store import HERE, RUNS, TASKS, append_run, new_run_path  # noqa: E402
 from evals.agent.trajectory import StopReason  # noqa: E402
 from app.replay import Recording, geocode_replay  # noqa: E402
 from app.server import TRAFFIC_LOG, mcp  # noqa: E402
 
-HERE = pathlib.Path(__file__).resolve().parent
-TASKS = HERE / "tasks.jsonl"
-RUNS = HERE / "runs"
 FIXTURES = HERE / "fixtures"
 # Names looked up while a recording is replayed are answered from here.
 GEOCODES = FIXTURES / "geocode" / "names.json"
@@ -186,53 +183,49 @@ async def main() -> None:
         print("Live forecasts: these numbers belong to this minute and cannot be graded again.")
 
     tasks = select(args.tasks, args.task)
-    RUNS.mkdir(exist_ok=True)
-    out = RUNS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.jsonl"
+    out = new_run_path(RUNS)
 
     provider = build_provider(args, model)
     records = []
     async with Client(mcp) as mcp_client:
-        with out.open("a") as sink:
-            # One at a time: simplest to read, and gentle on free-tier rate limits.
-            # Samples are the outermost loop and recordings the next, so an
-            # interrupted run leaves every task answered under every recording
-            # rather than part of each.
-            planned = len(tasks) * args.samples * max(len(replays), 1)
-            stop = False
-            for sample in range(1, args.samples + 1):
-                for recording in replays or [None]:
-                    forecasts = None
-                    if recording is not None:
-                        # The forecast client is built per call and reads this
-                        # then, so setting it here reaches a server that was
-                        # imported long before.
-                        os.environ["FORECAST_REPLAY"] = str(recording)
-                        os.environ["GEOCODE_REPLAY"] = str(GEOCODES) if GEOCODES.exists() else "off"
-                        forecasts = Recording(recording).as_dict()
-                    for task in tasks:
-                        trajectory = await run_task(
-                            task.as_dict(),
-                            provider=provider,
-                            mcp_client=mcp_client,
-                            max_turns=args.max_turns,
-                            max_user_turns=args.user_turns,
-                            sample=sample,
-                            forecasts=forecasts,
-                            traffic=TRAFFIC_LOG,
-                        )
-                        sink.write(trajectory.to_json() + "\n")
-                        sink.flush()
-                        records.append(trajectory.to_dict())
-                        print("\n" + transcript(records[-1]))
-                        if trajectory.stop_reason is StopReason.QUOTA:
-                            print(f"\nStopping: {trajectory.error}")
-                            print(f"{planned - len(records)} run(s) not started.")
-                            stop = True
-                            break
-                    if stop:
+        # One at a time: simplest to read, and gentle on free-tier rate limits.
+        # Samples are the outermost loop and recordings the next, so an
+        # interrupted run leaves every task answered under every recording
+        # rather than part of each.
+        planned = len(tasks) * args.samples * max(len(replays), 1)
+        stop = False
+        for sample in range(1, args.samples + 1):
+            for recording in replays or [None]:
+                forecasts = None
+                if recording is not None:
+                    # The forecast client is built per call and reads this
+                    # then, so setting it here reaches a server that was
+                    # imported long before.
+                    os.environ["FORECAST_REPLAY"] = str(recording)
+                    os.environ["GEOCODE_REPLAY"] = str(GEOCODES) if GEOCODES.exists() else "off"
+                    forecasts = Recording(recording).as_dict()
+                for task in tasks:
+                    trajectory = await run_task(
+                        task.as_dict(),
+                        provider=provider,
+                        mcp_client=mcp_client,
+                        max_turns=args.max_turns,
+                        max_user_turns=args.user_turns,
+                        sample=sample,
+                        forecasts=forecasts,
+                        traffic=TRAFFIC_LOG,
+                    )
+                    records.append(append_run(out, trajectory))
+                    print("\n" + transcript(records[-1]))
+                    if trajectory.stop_reason is StopReason.QUOTA:
+                        print(f"\nStopping: {trajectory.error}")
+                        print(f"{planned - len(records)} run(s) not started.")
+                        stop = True
                         break
                 if stop:
                     break
+            if stop:
+                break
 
     print("\n" + summary(records))
     unrecorded = (geocode_replay().unrecorded if replays else [])
