@@ -98,6 +98,14 @@ the two sides, to resize them; double-click a handle to reset it:
 .venv/bin/python -m evals.agent.viewer --data ~/somewhere-else # another folder of pulled snapshots
 ```
 
+It has two sources, switched at the top of the page. **Eval runs** are this
+folder's `runs/` and `graded/`. **Chat** is the chat page's log, read from the
+snapshot folder `scripts/pull_logs.py` writes (`~/wind-data`, or `WIND_DATA`, or
+`--data`); see the root README. A chat log is shown a conversation at a time:
+the table lists conversations, and opening one shows every message, model turn,
+tool call and result in order, as one chat. Eval run files keep the table of
+runs described here.
+
 Each run file in the dropdown is labeled with when it started, the model, how
 many tasks and samples it covers, and any runs that ended in `error`, `quota`
 or `max_turns`. It lists `runs/` and `graded/` together; `--runs`, `--labels`
@@ -148,7 +156,7 @@ it answers only requests addressed to localhost.
 | `label.py` | CLI: read trajectories one at a time and say what each got wrong |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
 | `store.py` | everything kept on disk, read and written in one place: runs, labels, tasks, and the pulled chat log and traffic log |
-| `viewer.py`, `static/` | a local web page over the store, for reading run files and what went wrong in each run |
+| `viewer.py`, `static/` | a local web page over the store, for reading runs and chat conversations and what went wrong in them |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's

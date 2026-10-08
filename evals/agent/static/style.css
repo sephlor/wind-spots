@@ -80,6 +80,16 @@ body.dragging.sides { cursor: col-resize; }
 .close { margin-left: auto; font-size: 1.1rem; line-height: 1; padding: .1rem .4rem;
          border: 1px solid var(--line); border-radius: 4px; background: none; }
 .chip .close { margin-left: 0; font-size: 1rem; padding: 0 .3rem; border: none; }
+#sources { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+#sources button { padding: .25rem .7rem; border: none; background: none; border-right: 1px solid var(--line); }
+#sources button:last-child { border-right: none; }
+#sources button[aria-pressed="true"] { background: var(--left); color: #fff; }
+main.chat #bar, body.chat #bar { display: none; }
+.exchange { margin-top: 1.25rem; padding-top: .75rem; border-top: 2px solid var(--line); }
+.exchange:first-of-type { margin-top: .5rem; }
+.exchange-head { display: flex; flex-wrap: wrap; gap: .25rem .6rem; align-items: baseline; font-size: 13px; }
+.exchange-head strong { font-size: 14px; }
+.exchange-head .faint { opacity: .7; }
 .stop { font-weight: 600; }
 .stop.final_answer { color: var(--ok); }
 .stop.max_turns, .stop.max_user_turns, .stop.no_answer { color: var(--warn); }

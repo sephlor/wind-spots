@@ -61,25 +61,39 @@ function renderPane(p, side) {
 }
 
 function update() {
-  const q = new URLSearchParams({ file: $("file").value });
+  const q = new URLSearchParams({ source, file: $("file").value });
+  if (conversation) q.set("conversation", conversation);
   if (reading) q.set("run", ref(reading));
   for (const side of SIDES) if (sides[side]) q.set(side, ref(sides[side]));
   if (comparing) q.set("compare", "1");
   history.replaceState(null, "", "#" + q);
 
-  $("main").classList.toggle("comparing", comparing);
-  $("detail").classList.toggle("compare", comparing);
-  const panes = comparing
-    ? [renderPane(sides.left, "left"), sidesSplitter(), renderPane(sides.right, "right")]
-    : reading ? [renderPane(reading, null)] : [];
+  // A chat log is read a conversation at a time, and there is nothing to
+  // put side by side, so the comparison is put away while one is open.
+  const chat = chatLog();
+  document.body.classList.toggle("chat", chat);
+  const showSides = comparing && !chat;
+  $("main").classList.toggle("comparing", showSides);
+  $("detail").classList.toggle("compare", showSides);
+  let panes = [];
+  if (chat) {
+    const open = conversations(records).find((c) => c.id === conversation);
+    if (open) panes = [renderConversation(open)];
+  } else if (comparing) {
+    panes = [renderPane(sides.left, "left"), sidesSplitter(), renderPane(sides.right, "right")];
+  } else if (reading) {
+    panes = [renderPane(reading, null)];
+  }
   $("detail").replaceChildren(...panes);
   renderBar();
   renderTable();
 }
 
-async function recordsOf(name) {
-  loaded[name] ??= await getJSON(api("runs/" + encodeURIComponent(name)));
-  return loaded[name];
+// Run files are kept once read, by source and name.
+async function recordsOf(name, from = source) {
+  const key = `${from}/${name}`;
+  loaded[key] ??= await getJSON(`api/${from}/runs/` + encodeURIComponent(name));
+  return loaded[key];
 }
 
 async function openFile(name) {
@@ -98,22 +112,63 @@ async function openFile(name) {
   update();
 }
 
-async function start() {
+// What the address says was on screen, so a reload or a saved link comes back to it.
+const asked = new URLSearchParams(location.hash.slice(1));
+
+function renderSources() {
+  $("sources").replaceChildren(...sources.map((each) => {
+    const button = el("button", { "aria-pressed": String(each.name === source),
+      title: each.folders.join(", ") }, SOURCE_NAME[each.name] ?? each.name);
+    button.onclick = () => openSource(each.name).catch(failed);
+    return button;
+  }));
+}
+
+const failed = (error) => { $("totals").textContent = "Couldn't load runs: " + error.message; };
+
+function nothingToShow(message) {
+  files = [];
+  records = [];
+  $("file").replaceChildren();
+  $("about").textContent = "";
+  $("totals").textContent = message;
+  $("shown").textContent = "";
+  $("head").replaceChildren();
+  $("rows").replaceChildren();
+  $("detail").replaceChildren();
+  $("bar").replaceChildren();
+  history.replaceState(null, "", "#" + new URLSearchParams({ source }));
+}
+
+// Switch to one of the store's sources: its run files, and its own labels.
+async function openSource(name, restore = null) {
+  source = name;
+  reading = null;
+  conversation = null;
+  sides.left = sides.right = null;
+  comparing = false;
+  renderSources();
+  const about = sources.find((each) => each.name === name);
+  if (!about.available) {
+    const hint = name === "chat" ? " Pull a snapshot with scripts/pull_logs.py." : "";
+    return nothingToShow(`Nothing at ${about.folders.join(", ")}.${hint}`);
+  }
   files = await getJSON(api("runs"));
   // A viewer with no labels to read is still a viewer.
-  labelInfo = await getJSON(api("labels")).catch(() => labelInfo);
+  labelInfo = await getJSON(api("labels")).catch(() => ({ labels: [], verdicts: {}, categories: {}, tally: null }));
   labelsFor = {};
   for (const label of labelInfo.labels) (labelsFor[label.trajectory_id] ??= []).push(label);
-  if (!files.length) { $("totals").textContent = "No run files yet."; return; }
+
+  if (!files.length) return nothingToShow("No run files yet.");
   $("file").replaceChildren(...files.map((f) => {
     const attrs = { value: f.name, title: f.name };
     if (f.unreadable) attrs.disabled = "";
     return el("option", attrs, fileLabel(f));
   }));
   const readable = files.filter((f) => !f.unreadable).map((f) => f.name);
-  if (!readable.length) { $("totals").textContent = "No readable run files."; return; }
-  // The address holds what was on screen, so a reload or a saved link comes back to it.
-  const q = new URLSearchParams(location.hash.slice(1));
+  if (!readable.length) return nothingToShow("No readable run files.");
+
+  const q = restore ?? new URLSearchParams();
   async function lookUp(value) {
     if (!value) return null;
     const [file, id] = value.split("/");
@@ -124,7 +179,14 @@ async function start() {
   reading = await lookUp(q.get("run"));
   for (const side of SIDES) sides[side] = await lookUp(q.get(side));
   comparing = q.get("compare") === "1" && Boolean(sides.left || sides.right);
+  conversation = q.get("conversation");
   await openFile(readable.includes(q.get("file")) ? q.get("file") : readable[0]);
+}
+
+async function start() {
+  sources = await getJSON("api/sources");
+  const wanted = sources.some((each) => each.name === asked.get("source")) ? asked.get("source") : "eval";
+  await openSource(wanted, asked);
 }
 
 $("file").onchange = () => openFile($("file").value);
@@ -218,4 +280,4 @@ function sidesSplitter() {
 }
 
 applyLayout();
-start().catch((error) => { $("totals").textContent = "Couldn't load runs: " + error.message; });
+start().catch(failed);

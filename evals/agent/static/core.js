@@ -16,8 +16,10 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-// Which of the store's sources is on screen: the harness's own runs.
-const source = "eval";
+// Which of the store's sources is on screen: the harness's own runs, or the chat log.
+let source = "eval";
+let sources = [];
+const SOURCE_NAME = { eval: "Eval runs", chat: "Chat" };
 
 // Addresses are relative, so the page works wherever it is served from.
 const api = (path) => `api/${source}/${path}`;

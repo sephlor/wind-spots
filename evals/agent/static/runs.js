@@ -90,6 +90,7 @@ function matches(r) {
 }
 
 function renderTable() {
+  if (chatLog()) return renderConversationTable();
   $("head").replaceChildren(...SIDES.map((side) => el("th", { class: "side", title: `${SIDE_NAME[side]} side of a comparison` }, SIDE_KEY[side])), ...columns().map((c) => {
     const arrow = sort.key === c.key ? (sort.dir > 0 ? " ▲" : " ▼") : "";
     const th = el("th", c.num ? { class: "num" } : {}, c.label + arrow);
@@ -131,6 +132,7 @@ function renderTable() {
 }
 
 function renderTotals() {
+  if (chatLog()) return renderConversationTotals();
   const stops = {};
   for (const r of records) stops[r.stop_reason ?? "-"] = (stops[r.stop_reason ?? "-"] ?? 0) + 1;
   const ended = Object.entries(stops).sort().map(([stop, n]) => `${n} ${stop}`).join(", ");

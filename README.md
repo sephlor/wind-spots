@@ -331,10 +331,14 @@ questions).
 Then read them with what is already here:
 
 ```bash
-.venv/bin/python -m evals.agent.viewer --runs ~/wind-data/latest   # chat exchanges, turn by turn
+.venv/bin/python -m evals.agent.viewer                             # the Chat tab: see below
 .venv/bin/datasette ~/wind-data/latest/traffic.db -o               # the traffic log, in a browser
 sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots order by rowid desc limit 20"
 ```
+
+The viewer's Chat tab reads `latest/` (see
+[evals/agent/README.md](evals/agent/README.md)) and shows each conversation as
+one chat.
 
 [Datasette](https://datasette.io) is stock and listens on localhost only. Every
 table and view above appears in it, and the `call_id` columns link a call to
