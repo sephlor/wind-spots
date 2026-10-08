@@ -249,6 +249,29 @@ def test_a_run_is_served_with_what_was_looked_for_in_it_and_what_was_found(http,
     assert json.loads(path.read_text()) == record
 
 
+def test_a_run_is_made_the_baseline_and_listed_as_it(http, folders, graded):
+    reply = http.post("/api/eval/baseline", json={"run": graded})
+
+    assert reply.status_code == 200 and reply.json()["baseline"]["copied_from"] == graded
+    assert (folders / "graded" / "baseline.jsonl").read_text() == (folders / "graded" / graded).read_text()
+    listed = {run["name"]: run["baseline"] for run in http.get("/api/eval/runs").json()}
+    assert listed["baseline.jsonl"] is True and listed[graded] is False
+    assert [each["trajectory_id"] for each in http.get("/api/eval/runs/baseline.jsonl").json()] == ["one", "two"]
+
+
+@pytest.mark.parametrize("address, body, status", [
+    ("/api/eval/baseline", {"run": "nope.jsonl"}, 400),
+    ("/api/eval/baseline", {"file": "x"}, 400),
+    ("/api/chat/baseline", {"run": "chat.jsonl"}, 400),
+])
+def test_a_baseline_that_cannot_be_made_is_refused(http, folders, address, body, status):
+    reply = http.post(address, json=body)
+
+    assert reply.status_code == status and reply.json()["error"]
+    assert not (folders / "graded" / "baseline.jsonl").exists()
+    assert http.post("/api/eval/baseline", data={"run": "x"}).status_code == 415
+
+
 # --- Tasks -------------------------------------------------------------------
 
 TASK = {"id": "crissy-now", "prompt": "Is Crissy on?", "notes": "One call."}

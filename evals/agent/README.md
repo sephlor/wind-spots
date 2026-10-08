@@ -141,6 +141,33 @@ Beyond the steps themselves, it shows what the record carries about a run:
   fits, the panel says so. Eval runs are made with the traffic log off, and
   the panel says that instead.
 
+- **The baseline**: one run kept as the one to beat, in
+  `graded/baseline.jsonl`. With any other run open, **Compare with the
+  baseline** pairs each of its trajectories with the baseline's run of the
+  same task under the same recording, and the table becomes one row per pair:
+  how each ended, how many tool calls it made, which hours came back, tokens
+  and time, as *before → now* wherever they differ. Above it, the totals sit
+  side by side and each changed pair is listed with what moved. A filter keeps
+  only the pairs that changed, or only those that did not. Click a pair to
+  read the two runs side by side, baseline on the left.
+
+  Failure modes are what make this more than a description of what moved.
+  Each pair shows its failures as *before → now*, the totals count the runs
+  with a failure and each failure mode on either side, and every one that
+  came or went is named: `wrong_window found → clear`. Both sides are held to
+  the task file as it is now, so the comparison is on the same terms whenever
+  the baseline was made.
+
+  Two runs of the same task never match word for word, so beyond that a pair
+  counts as changed when it ended differently, asked the tool something
+  different, or got different hours back, not when the wording moved. Whether
+  a change is an improvement is finally a person's call: label both sides and
+  the verdict column shows `bad → good`, and the totals count it.
+
+  **Make this run the baseline** copies the open run over the baseline, ids
+  included, so labels already given to it carry over. Do it once a change has
+  been read and accepted, the way `evals/resolver` updates its own.
+
 A column or filter appears only when the open file has something to put in it,
 so an old run file looks as it always did.
 

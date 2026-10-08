@@ -29,6 +29,12 @@ the conversation, to be reworded, and what is saved to the repo is the task
 alone. That it came from a conversation is noted in promotions.jsonl, in the
 private data folder.
 
+An eval run can be read against the baseline, a run kept as the one to
+beat: each task under each recording is paired with its counterpart there, and
+what moved between the two is marked -- how it ended, what it asked the tool,
+which hours came back, the verdict if both were labelled. Any run can be made
+the new baseline.
+
 A run or a chat exchange is labelled where it is read: a verdict, the
 failure modes that apply, a note. Labels are appended to the source's own file,
 so chat labels stay with the private data and never reach labels.jsonl.
@@ -44,6 +50,7 @@ and everything it shows comes from the routes under /api/:
                                         failure modes grade.py looked for in it and which it found
     GET  /api/<source>/labels           every label, the tally, and what the words mean
     POST /api/<source>/labels           label one trajectory
+    POST /api/<source>/baseline         make a run the baseline: {"run": <file>}
     GET  /api/<source>/traffic          the traffic log's rows for one tool call:
                                         ?run=<file>&trajectory_id=<id>&step=<index of the tool result>
     GET  /api/tasks                     the task set, and which tasks began as chat exchanges
@@ -201,6 +208,13 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
         )
         return JSONResponse({"label": label, "tally": source.tally()}, status_code=201)
 
+    async def set_baseline(request: Request) -> Response:
+        source = source_of(request)
+        body = await json_body(request)
+        if body.keys() != {"run"}:
+            raise Rejected("name the run to make the baseline, as {\"run\": ...}")
+        return JSONResponse({"baseline": source.set_baseline(str(body["run"]))})
+
     async def traffic(request: Request) -> Response:
         source = source_of(request)
         asked = request.query_params
@@ -280,6 +294,7 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
             Route("/api/{source}/runs/{name}", run),
             Route("/api/{source}/labels", labels, methods=["GET"]),
             Route("/api/{source}/labels", add_label, methods=["POST"]),
+            Route("/api/{source}/baseline", set_baseline, methods=["POST"]),
             Route("/api/{source}/traffic", traffic),
             Mount("/static", FreshStaticFiles(directory=STATIC)),
         ],

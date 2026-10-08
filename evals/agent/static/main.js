@@ -63,6 +63,7 @@ function renderPane(p, side) {
 function update() {
   const q = new URLSearchParams({ source, file: $("file").value });
   if (conversation) q.set("conversation", conversation);
+  if (againstBaseline) q.set("against", "baseline");
   if (reading) q.set("run", ref(reading));
   for (const side of SIDES) if (sides[side]) q.set(side, ref(sides[side]));
   if (comparing) q.set("compare", "1");
@@ -88,6 +89,7 @@ function update() {
   renderBar();
   renderTable();
   renderLabelling();
+  renderBaseline();
 }
 
 // Run files are kept once read, by source and name.
@@ -101,6 +103,10 @@ async function openFile(name) {
   $("file").value = name;
   renderAbout(files.find((f) => f.name === name));
   records = await recordsOf(name);
+  // The baseline is read alongside, unless this is the baseline or a chat log.
+  const kept = baselineName();
+  baselineRecords = kept && kept !== name && !chatLog() ? await recordsOf(kept) : [];
+  if (!baselineRecords.length) againstBaseline = false;
   fillOptions($("kind"), records.map((r) => r.kind ?? "-"), { atLeast: 2 });
   fillOptions($("stop"), records.map((r) => r.stop_reason ?? "-"));
   fillOptions($("weather"), records.map(weather), { atLeast: 2 });
@@ -188,6 +194,7 @@ async function openSource(name, restore = null) {
   for (const side of SIDES) sides[side] = await lookUp(q.get(side));
   comparing = q.get("compare") === "1" && Boolean(sides.left || sides.right);
   conversation = q.get("conversation");
+  againstBaseline = q.get("against") === "baseline";
   await openFile(readable.includes(q.get("file")) ? q.get("file") : readable[0]);
 }
 
@@ -199,7 +206,7 @@ async function start() {
 }
 
 $("file").onchange = () => openFile($("file").value);
-for (const id of ["kind", "stop", "weather", "verdict", "failure"]) $(id).onchange = renderTable;
+for (const id of ["kind", "stop", "weather", "verdict", "failure", "moved"]) $(id).onchange = renderTable;
 $("search").oninput = renderTable;
 
 // --- Resizing the comparison -------------------------------------------

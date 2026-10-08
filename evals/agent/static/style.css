@@ -155,6 +155,18 @@ form.task-form .problem { color: var(--bad); margin-left: .6rem; white-space: pr
 .findings .small { margin-left: .4rem; }
 .pass { color: var(--ok); font-weight: 600; }
 .fail { color: var(--bad); font-weight: 600; }
+#baseline { margin: -.2rem 0 .7rem; font-size: 14px; }
+#baseline button { padding: .15rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: none; margin-right: .5rem; }
+#baseline button[aria-pressed="true"] { background: var(--left); color: #fff; border-color: transparent; }
+#baseline .against { margin: .5rem 0 0; display: flex; flex-wrap: wrap; gap: .5rem 2rem; align-items: start; }
+#baseline table { width: auto; font-size: 13px; }
+#baseline th, #baseline td { padding: .1rem .9rem .1rem 0; border-bottom: none; cursor: default; position: static; background: none; white-space: normal; }
+#baseline th { opacity: .7; font-weight: 600; }
+#baseline ul { margin: 0; padding-left: 1.1rem; font-size: 13px; }
+.moved { background: rgba(227,116,0,.16); }
+td .was { opacity: .6; }
+tr.unpaired td { opacity: .6; }
+tbody tr.changed td:first-child { box-shadow: inset 3px 0 0 var(--right); }
 #detail:empty::before { content: "Click a run to read it. To compare two, press L on one and R on the other, then Compare."; opacity: .6; }
 #detail h2 { font-size: 1.05rem; margin: 0 0 .25rem; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .75rem; margin: .5rem 0 1rem; font-size: 14px; }

@@ -30,6 +30,7 @@
 <p id="about" class="small"></p>
 <p id="totals" class="small"></p>
 <div id="labelling"></div>
+<div id="baseline"></div>
 
 <div class="filters">
   <select id="kind" aria-label="Kind of question"><option value="">every kind of question</option></select>
@@ -37,6 +38,9 @@
   <select id="verdict" aria-label="Verdict"><option value="">every verdict</option></select>
   <select id="failure" aria-label="Failure mode"><option value="">every failure mode</option></select>
   <select id="stop" aria-label="Stop reason"><option value="">every stop reason</option></select>
+  <select id="moved" aria-label="Changed since the baseline" hidden>
+    <option value="">every pair</option><option value="changed">changed</option><option value="same">same</option>
+  </select>
   <input id="search" type="search" placeholder="task id or text" aria-label="Search">
   <span id="shown" class="small"></span>
 </div>
@@ -64,6 +68,7 @@
 <script src="static/failures.js"></script>
 <script src="static/traffic.js"></script>
 <script src="static/tasks.js"></script>
+<script src="static/baseline.js"></script>
 <script src="static/main.js"></script>
 </body>
 </html>

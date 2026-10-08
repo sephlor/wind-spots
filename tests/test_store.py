@@ -45,6 +45,7 @@ def test_a_listed_run_says_when_it_ran_on_what_and_how_much(source, tmp_path):
         "folder": "runs",
         "recordings": [],
         "retries": 0,
+        "baseline": False,
     }]
 
 
@@ -101,6 +102,65 @@ def test_the_runner_writes_what_the_store_reads(tmp_path):
 
     assert path.parent == tmp_path / "runs" and storing.RUN_NAME.fullmatch(path.name)
     assert storing.read_runs(path) == [saved]
+
+
+# --- The baseline --------------------------------------------------------------
+
+
+@pytest.fixture
+def with_baseline(tmp_path):
+    for name in ("runs", "graded"):
+        (tmp_path / name).mkdir()
+    return Source("eval", (tmp_path / "runs", tmp_path / "graded"), tmp_path / "labels.jsonl",
+                  baseline=tmp_path / "graded" / "baseline.jsonl")
+
+
+def test_a_run_made_the_baseline_is_copied_whole_and_listed_as_the_baseline(with_baseline, tmp_path):
+    run = tmp_path / "runs" / "20260103T000000Z.jsonl"
+    write_runs(run, {"trajectory_id": "one", "task_id": "a"}, {"trajectory_id": "two", "task_id": "b"})
+
+    made = with_baseline.set_baseline(run.name)
+
+    assert (tmp_path / "graded" / "baseline.jsonl").read_text() == run.read_text()
+    assert run.exists()
+    assert (made["name"], made["runs"], made["baseline"], made["copied_from"]) == ("baseline.jsonl", 2, True, run.name)
+    assert {each["name"]: each["baseline"] for each in with_baseline.list_runs()} == {
+        "baseline.jsonl": True, "20260103T000000Z.jsonl": False}
+    # Its trajectories keep their ids, so a label given to the run still finds them.
+    assert with_baseline.find("baseline.jsonl", "two") == {"trajectory_id": "two", "task_id": "b"}
+
+
+def test_a_new_baseline_replaces_the_old_one(with_baseline, tmp_path):
+    write_runs(tmp_path / "runs" / "old.jsonl", {"trajectory_id": "one"})
+    write_runs(tmp_path / "runs" / "new.jsonl", {"trajectory_id": "two"})
+
+    with_baseline.set_baseline("old.jsonl")
+    with_baseline.set_baseline("new.jsonl")
+
+    assert with_baseline.load_run("baseline.jsonl") == [{"trajectory_id": "two"}]
+    assert sorted(path.name for path in (tmp_path / "graded").iterdir()) == ["baseline.jsonl"]
+
+
+@pytest.mark.parametrize("run, problem", [("missing.jsonl", "no run file"), ("../x.jsonl", "no run file"),
+                                          ("baseline.jsonl", "baseline already"), ("empty.jsonl", "holds no runs")])
+def test_what_cannot_be_the_baseline_is_refused(with_baseline, tmp_path, run, problem):
+    write_runs(tmp_path / "runs" / "kept.jsonl", {"trajectory_id": "one"})
+    (tmp_path / "runs" / "empty.jsonl").write_text("\n")
+    with_baseline.set_baseline("kept.jsonl")
+
+    with pytest.raises(Rejected, match=problem):
+        with_baseline.set_baseline(run)
+
+    assert with_baseline.load_run("baseline.jsonl") == [{"trajectory_id": "one"}]
+
+
+def test_only_the_eval_source_keeps_a_baseline(tmp_path):
+    store = open_store(data=tmp_path, runs=[tmp_path / "runs", tmp_path / "graded"])
+
+    assert store.eval.baseline == tmp_path / "graded" / "baseline.jsonl"
+    assert store.chat.baseline is None
+    with pytest.raises(Rejected, match="keeps no baseline"):
+        store.chat.set_baseline("chat.jsonl")
 
 
 # --- Labels ------------------------------------------------------------------

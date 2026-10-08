@@ -91,6 +91,7 @@ function matches(r) {
 
 function renderTable() {
   if (chatLog()) return renderConversationTable();
+  if (againstBaseline) return renderPairTable();
   $("head").replaceChildren(...SIDES.map((side) => el("th", { class: "side", title: `${SIDE_NAME[side]} side of a comparison` }, SIDE_KEY[side])), ...columns().map((c) => {
     const arrow = sort.key === c.key ? (sort.dir > 0 ? " ▲" : " ▼") : "";
     const th = el("th", c.num ? { class: "num" } : {}, c.label + arrow);
@@ -157,6 +158,7 @@ const seconds = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 // One line per run file in the dropdown: when it ran, on what, and how much of it.
 function fileLabel(f) {
   if (f.unreadable) return `${f.name} (can't read it)`;
+  if (f.baseline) return "BASELINE · " + fileLabel({ ...f, baseline: false });
   if (!f.runs) return `${f.name} (empty)`;
   const planned = f.tasks * f.samples;
   const size = f.samples > 1 ? `${plural(f.tasks, "task")} × ${f.samples}` : plural(f.tasks, "task");
