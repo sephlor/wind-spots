@@ -15,12 +15,20 @@ from typing import Annotated
 
 import httpx
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver import Context
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
 
 from app.audit import TrafficLog
-from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast, open_meteo_client
+from app.forecast import (
+    ATTRIBUTION,
+    Forecast,
+    ForecastUnavailable,
+    fetch_forecast,
+    open_meteo_client,
+    parse_start,
+)
 from app.gazetteer import Gazetteer, load_spots
 from app.geocode import ATTRIBUTION as GEOCODE_ATTRIBUTION
 from app.geocode import OpenMeteoGeocoder, open_meteo_geocoding_client
@@ -40,6 +48,11 @@ MAX_SPOTS_PER_REQUEST = 25
 MAX_SUGGESTIONS = 3
 
 TRAFFIC_LOG = TrafficLog.from_env()
+
+# How many hourly rows come back when a caller doesn't say. More rows answer
+# more questions without a second call and cost more tokens on every call,
+# most of all one that names several spots.
+DEFAULT_HOURS = int(os.environ.get("FORECAST_DEFAULT_HOURS", "6"))
 
 # The geocoder gets its client the way forecasts do: per call, from the network
 # or, while a run is replaying a recording, from recorded lookups.
@@ -252,7 +265,7 @@ async def _locate(
 
 
 async def _fetch_one(
-    client: httpx.AsyncClient, located: SpotResult, hours: int
+    client: httpx.AsyncClient, located: SpotResult, hours: int, start: str | None = None
 ) -> SpotResult:
     """One spot's forecast, or that spot's error. Never raises.
 
@@ -264,7 +277,9 @@ async def _fetch_one(
     other spots with it.
     """
     try:
-        forecast = await fetch_forecast(client, located.lat, located.lon, hours, TRAFFIC_LOG)
+        forecast = await fetch_forecast(
+            client, located.lat, located.lon, hours, TRAFFIC_LOG, start
+        )
     except ForecastUnavailable as exc:
         return dataclasses.replace(located, error=str(exc))
     except Exception as exc:  # noqa: BLE001 -- see docstring
@@ -284,8 +299,9 @@ async def _published_schema() -> dict:
 @TRAFFIC_LOG.logs_calls(max_spots=MAX_SPOTS_PER_REQUEST, schema=_published_schema)
 async def get_wind_forecast(
     spots: list[SpotQuery | str],
-    hours: int = 6,
+    hours: int = DEFAULT_HOURS,
     near: NearHint | None = None,
+    start: str | None = None,
     ctx: Context | None = None,
 ) -> ForecastResponse:
     """Get the REAL, live wind forecast (speed, gusts, direction) for one or more
@@ -355,11 +371,37 @@ async def get_wind_forecast(
     call this tool once per spot. At most 25 spots per call; anything beyond that
     comes back as a per-spot error.
 
-    `hours` is how many hourly slots to return after the current conditions.
+    TIME. Every time in a result is LOCAL TO THAT SPOT and carries its date:
+    "2026-05-18T08:00" is 8 am on the 18th where the spot is. `current.time` is
+    the date and time there right now -- you do not otherwise know today's date,
+    so read it from there before working out "tomorrow" or "this evening".
+
+    `hourly` is one row per hour. `start` is when the rows begin and `hours` is
+    how many there are. Leave `start` out for "from now". To ask about another
+    time, pass `start` as a local date ("2026-05-18", the start of that day) or
+    a local date and time ("2026-05-18T08:00"), with no time zone. For
+    "tomorrow morning", that is tomorrow's date at 08:00 and a few hours; for
+    "6 pm today", today's date at 18:00. Do not answer about an hour you have
+    no row for: ask again with a `start` that reaches it.
+
+    The data covers about TWO DAYS: today and tomorrow. `available_from` and
+    `available_to` on each forecast say exactly which hours exist for that
+    spot. Rows stop at `available_to`, and a `start` outside the range returns
+    no rows: read `current.time` and ask again with a date inside it.
+    If the user asks about a time outside that range -- "Friday", "next week" --
+    say that the forecast only reaches `available_to`. Never fill the gap with
+    a guess, a seasonal average or the nearest rows you happen to have.
 
     Every spot answers independently: one failure returns an "error" for that
     spot only and never affects the others.
     """
+
+    try:
+        begin = parse_start(start)
+    except ValueError as exc:
+        # Said to the caller as it is: it names what `start` accepts, which is
+        # what a model needs to ask again properly.
+        raise ToolError(str(exc)) from None
 
     bias = near.as_bias() if near is not None else None
     queries = [_as_query(spot) for spot in spots]
@@ -389,7 +431,7 @@ async def get_wind_forecast(
     if pending:
         async with open_meteo_client() as client:
             fetched = await asyncio.gather(
-                *(_fetch_one(client, located, hours) for _, located in pending)
+                *(_fetch_one(client, located, hours, begin) for _, located in pending)
             )
         for (index, _), result in zip(pending, fetched):
             slots[index] = result
@@ -426,7 +468,7 @@ async def _chat_forecast(ctx=None, **arguments):
     happens here, and anything that cannot be turned comes back as an error the
     model can read and correct.
     """
-    unknown = arguments.keys() - {"spots", "hours", "near"}
+    unknown = arguments.keys() - {"spots", "hours", "near", "start"}
     if unknown:
         raise TypeError(f"unknown argument(s): {', '.join(sorted(unknown))}")
 
@@ -442,8 +484,9 @@ async def _chat_forecast(ctx=None, **arguments):
 
     return await get_wind_forecast(
         spots=[_as_query(spot) for spot in spots],
-        hours=arguments.get("hours", 6),
+        hours=arguments.get("hours", DEFAULT_HOURS),
         near=near,
+        start=arguments.get("start"),
         ctx=ctx,
     )
 

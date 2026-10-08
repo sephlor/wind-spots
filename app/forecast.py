@@ -3,6 +3,7 @@ Get wind forecasts for lat/long from Open-Meteo.
 """
 
 import os
+from datetime import datetime
 
 import httpx
 
@@ -20,7 +21,13 @@ TIMEOUT_SECONDS = 10.0
 DAILY_CALL_BUDGET = int(os.environ.get("OPEN_METEO_DAILY_BUDGET", "6000"))
 _BUDGET = DailyBudget(DAILY_CALL_BUDGET, name="Open-Meteo forecasts")
 
+# Today and tomorrow, from local midnight. This is the whole of what can be
+# answered: a question about any hour outside it has no data behind it.
 FORECAST_DAYS = 2
+
+# How a moment is written everywhere a forecast names one: local to the spot,
+# to the minute, with its date.
+STAMP = "%Y-%m-%dT%H:%M"
 
 ATTRIBUTION = "Weather data by Open-Meteo.com, CC BY 4.0 (https://open-meteo.com)"
 
@@ -55,7 +62,9 @@ class CurrentConditions:
 
 @response_dataclass(frozen=True)
 class HourlyPoint:
-    time: str  # "HH:MM", local to the spot
+    # "YYYY-MM-DDTHH:MM", local to the spot. The date is part of it: 08:00
+    # tomorrow and 08:00 today are different rows and have to read differently.
+    time: str
     wind_speed_kt: float
     wind_gusts_kt: float
     wind_direction_deg: float
@@ -66,6 +75,34 @@ class HourlyPoint:
 class Forecast:
     current: CurrentConditions
     hourly: tuple[HourlyPoint, ...]
+    # The first and last hour there is any data for, local to the spot. `hourly`
+    # is a slice of this; a time outside it cannot be answered at all, and
+    # saying so is the only honest answer.
+    available_from: str
+    available_to: str
+
+
+def parse_start(value: str | None) -> str | None:
+    """A caller's `start` as a local stamp, or None for "now".
+
+    Takes a date ("2026-05-18", meaning the start of that day) or a date and
+    time ("2026-05-18T08:00", or with a space). It is local to whichever spot
+    it is applied to, so it carries no zone, and one that names a zone is
+    refused rather than quietly read as local. Raises ValueError saying what
+    is accepted.
+    """
+    if value is None or not str(value).strip():
+        return None
+    accepted = 'a local date like "2026-05-18" or date and time like "2026-05-18T08:00"'
+    try:
+        moment = datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        raise ValueError(f"start must be {accepted}; got {value!r}") from None
+    if moment.tzinfo is not None:
+        raise ValueError(
+            f"start is local to the spot and takes no time zone; give {accepted}, got {value!r}"
+        )
+    return moment.strftime(STAMP)
 
 
 def open_meteo_client() -> httpx.AsyncClient:
@@ -144,9 +181,21 @@ async def _fetch_payload(
 
 
 async def fetch_forecast(
-    client: httpx.AsyncClient, lat: float, lon: float, hours: int, log: TrafficLog
+    client: httpx.AsyncClient,
+    lat: float,
+    lon: float,
+    hours: int,
+    log: TrafficLog,
+    start: str | None = None,
 ) -> Forecast:
-    """Current conditions plus the next `hours` hourly slots at the location.
+    """Current conditions plus `hours` hourly slots at the location, from
+    `start` (a local stamp from `parse_start`) or from now.
+
+    A window that runs past what there is data for comes back shorter, and one
+    that begins outside it, before or after, comes back empty. A caller who
+    asks for a day there is nothing for gets nothing, not the nearest rows
+    there happen to be. `available_from` and `available_to` say what there was
+    to choose from either way.
 
     Raises ForecastUnavailable if Open-Meteo can't be reached or understood.
     """
@@ -157,11 +206,13 @@ async def fetch_forecast(
         hourly = data["hourly"]
         times = hourly["time"]
 
-        # The hourly array always starts at local midnight.
-        # Slice "YYYY-MM-DDTHH" and take the first slot at or after now.
-        # TODO: consider allowing historic time lookups.
-        now = current["time"][:13]
-        start = next((i for i, stamp in enumerate(times) if stamp[:13] >= now), 0)
+        # The hourly array always starts at local midnight. Stamps compare as
+        # text, so the first slot at or after the hour asked for is found by
+        # its "YYYY-MM-DDTHH", in the spot's own time with no zone arithmetic.
+        begin = (start or current["time"])[:13]
+        first = next((i for i, stamp in enumerate(times) if stamp[:13] >= begin), len(times))
+        if start is not None and begin < times[0][:13]:
+            first = len(times)
 
         return Forecast(
             current=CurrentConditions(
@@ -174,7 +225,7 @@ async def fetch_forecast(
             ),
             hourly=tuple(
                 HourlyPoint(
-                    time=times[i][11:16],  # "HH:MM"
+                    time=times[i][:16],
                     wind_speed_kt=hourly["wind_speed_10m"][i],
                     wind_gusts_kt=hourly["wind_gusts_10m"][i],
                     wind_direction_deg=hourly["wind_direction_10m"][i],
@@ -182,8 +233,10 @@ async def fetch_forecast(
                 )
                 # Runs out at the end of the payload rather than over it: a
                 # caller asking for more hours than exist gets what exists.
-                for i in range(start, min(start + hours, len(times)))
+                for i in range(first, min(first + hours, len(times)))
             ),
+            available_from=times[0][:16],
+            available_to=times[-1][:16],
         )
     except (KeyError, IndexError, TypeError) as exc:
         raise ForecastUnavailable(

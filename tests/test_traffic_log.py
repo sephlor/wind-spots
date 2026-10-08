@@ -29,6 +29,8 @@ FORECAST = Forecast(
         temperature_f=62.0,
     ),
     hourly=(),
+    available_from="2026-09-16T00:00",
+    available_to="2026-09-17T23:00",
 )
 
 
@@ -255,7 +257,7 @@ def db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def forecast_ok(monkeypatch):
-    async def fake(client, lat, lon, hours, log):
+    async def fake(client, lat, lon, hours, log, start=None):
         return FORECAST
 
     monkeypatch.setattr(server, "fetch_forecast", fake)
@@ -273,7 +275,7 @@ def call_tool(arguments):
 
 def test_ctx_is_not_part_of_the_tool_schema():
     [tool] = asyncio.run(server.mcp.list_tools())
-    assert sorted(tool.input_schema["properties"]) == ["hours", "near", "spots"]
+    assert sorted(tool.input_schema["properties"]) == ["hours", "near", "spots", "start"]
 
 
 def test_output_schema_is_published():
@@ -400,7 +402,7 @@ def test_calls_share_a_schema_version(db, forecast_ok):
 
 
 def test_forecast_failure_keeps_resolution(db, monkeypatch):
-    async def fail(client, lat, lon, hours, log):
+    async def fail(client, lat, lon, hours, log, start=None):
         raise ForecastUnavailable("Open-Meteo timed out.")
 
     monkeypatch.setattr(server, "fetch_forecast", fail)
@@ -455,7 +457,7 @@ def external_rows(db):
 
 
 def test_external_calls_carry_the_id_of_the_tool_call_that_made_them(db, monkeypatch):
-    async def fetch(client, lat, lon, hours, log):
+    async def fetch(client, lat, lon, hours, log, start=None):
         async with log.logged_external_call(provider="test", purpose="forecast", lat=lat, lon=lon):
             return FORECAST
 

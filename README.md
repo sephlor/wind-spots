@@ -68,7 +68,7 @@ the server, so a test run never writes to the traffic log or needs a chat log.
 
 ## The tool
 
-`get_wind_forecast(spots, hours=6, near=None)`
+`get_wind_forecast(spots, hours=6, near=None, start=None)`
 
 `spots` is a list of names, or `{name, lat, lon}` objects for places the
 gazetteer doesn't know. `near` is a coarse position used **only** to choose
@@ -90,6 +90,25 @@ says what happened:
 | located, forecast failed | as above | yes | no | yes |
 | too weak a match to act on | no — `needs_confirmation` and up to 3 `candidates` | no | no | yes |
 | not located (unresolved, or over the limit) | no | no | no | yes |
+
+**Time is local to the spot, and every hourly row carries its date.** A
+forecast is `current` (conditions now, with the spot's local date and time),
+`hourly` (one row per hour, each stamped like `2026-05-18T08:00`), and
+`available_from` / `available_to`, the first and last hour there is any data
+for. The date on a row is what keeps tomorrow's 08:00 from reading as today's.
+
+`start` and `hours` say which rows come back: `hours` rows beginning at
+`start`, a local date (`2026-05-18`, the start of that day) or date and time
+(`2026-05-18T08:00`) with no zone, since it is read in each spot's own time.
+Left out, the rows begin now. Anything else is refused with what is accepted.
+`hours` defaults to 6; `FORECAST_DEFAULT_HOURS` changes that.
+
+The data reaches about two days, today and tomorrow from local midnight
+(`FORECAST_DAYS` in `app/forecast.py`). A window that runs past the end comes
+back shorter, and one that begins outside it, before or after, comes back with
+no rows. Either way `available_to` says where the data stops, so a question
+about Friday can be answered with "the forecast ends Tuesday night" rather
+than a guess.
 
 **A fuzzy match below a confidence bar is not acted on.** A typo of a known
 spot scores well above it; a coincidental overlap of letters does not

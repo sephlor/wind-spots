@@ -56,13 +56,14 @@ def test_a_recorded_spot_is_served_as_open_meteo_answered_it(recording):
     assert forecast.current.time == "2026-10-07T10:30"
     assert forecast.current.wind_speed_kt == 3.3
     # The slice still runs: hours start at the recorded "now", not at midnight.
-    assert [hour.time for hour in forecast.hourly] == ["10:00", "11:00", "12:00"]
+    assert [hour.time for hour in forecast.hourly] == ["2026-10-07T10:00", "2026-10-07T11:00", "2026-10-07T12:00"]
+    assert (forecast.available_from, forecast.available_to) == ("2026-10-07T09:00", "2026-10-07T12:00")
 
 
 def test_the_hours_argument_still_decides_how_much_comes_back(recording):
     forecast = forecast_for(httpx.AsyncClient(transport=recording.transport()), *CRISSY, hours=2)
 
-    assert [hour.time for hour in forecast.hourly] == ["10:00", "11:00"]
+    assert [hour.time for hour in forecast.hourly] == ["2026-10-07T10:00", "2026-10-07T11:00"]
 
 
 def test_coordinates_that_were_never_recorded_are_an_error_not_a_live_call(recording):
@@ -336,4 +337,96 @@ def test_recording_geocodes_saves_each_response_as_it_came_and_merges(tmp_path):
     assert list(saved) == ["Brickyard Cove", "rio vista", "Sausalito"]
     assert saved["Sausalito"] == SAUSALITO
     assert geocode(GeocodeRecording(path), "Brickyard Cove") == ()
+
+
+# --- Asking the tool about a time ----------------------------------------------
+
+STRONG = FIXTURES / "2026-05-17-bay-strong-afternoon.json"   # "now" is 2026-05-17T11:30 in the Bay
+
+
+@pytest.fixture
+def strong(monkeypatch):
+    monkeypatch.setenv("FORECAST_REPLAY", str(STRONG))
+    monkeypatch.setenv("GEOCODE_REPLAY", "off")
+    import app.server as server
+
+    return server
+
+
+def test_the_tool_answers_for_tomorrow_morning_when_asked_from_there(strong):
+    response = asyncio.run(strong.get_wind_forecast(spots=["Sherman Island"], start="2026-05-18T08:00", hours=4))
+
+    [spot] = response.forecasts
+    assert [row.time for row in spot.forecast.hourly] == [
+        "2026-05-18T08:00", "2026-05-18T09:00", "2026-05-18T10:00", "2026-05-18T11:00"]
+    assert spot.forecast.current.time == "2026-05-17T11:30"
+    assert (spot.forecast.available_from, spot.forecast.available_to) == ("2026-05-17T00:00", "2026-05-18T23:00")
+
+
+def test_a_bare_date_starts_at_the_beginning_of_that_day_and_no_start_means_now(strong):
+    dated = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="2026-05-18", hours=2))
+    now = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], hours=2))
+
+    assert [row.time for row in dated.forecasts[0].forecast.hourly] == ["2026-05-18T00:00", "2026-05-18T01:00"]
+    assert [row.time for row in now.forecasts[0].forecast.hourly] == ["2026-05-17T11:00", "2026-05-17T12:00"]
+
+
+def test_a_time_beyond_the_data_returns_no_rows_and_says_where_the_data_ends(strong):
+    response = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="2026-05-22", hours=6))
+
+    [spot] = response.forecasts
+    assert spot.error is None and spot.forecast.hourly == ()
+    assert spot.forecast.available_to == "2026-05-18T23:00"
+
+
+def test_a_start_the_tool_cannot_read_is_an_error_the_model_can_act_on(strong):
+    from mcp.client import Client
+
+    async def call(arguments):
+        async with Client(strong.mcp) as client:
+            return await client.call_tool("get_wind_forecast", arguments)
+
+    refused = asyncio.run(call({"spots": ["Coyote Point"], "start": "tomorrow morning"}))
+    served = asyncio.run(call({"spots": ["Coyote Point"], "start": "2026-05-17T18:00", "hours": 1}))
+
+    assert refused.is_error
+    assert "local date" in refused.content[0].text and "2026-05-18T08:00" in refused.content[0].text
+    [row] = served.structured_content["forecasts"][0]["forecast"]["hourly"]
+    assert row["time"] == "2026-05-17T18:00"
+    assert served.structured_content["forecasts"][0]["forecast"]["available_to"] == "2026-05-18T23:00"
+
+
+def test_the_chat_page_passes_start_through_too(strong):
+    response = asyncio.run(strong._chat_forecast(spots=["Coyote Point"], start="2026-05-17T18:00", hours=1))
+
+    assert [row.time for row in response.forecasts[0].forecast.hourly] == ["2026-05-17T18:00"]
+
+
+def test_the_tool_tells_the_model_how_time_works():
+    import app.server as server
+
+    [tool] = asyncio.run(server.mcp.list_tools())
+
+    for said in ("LOCAL TO THAT SPOT", "`start`", "TWO DAYS", "available_to", "current.time"):
+        assert said in tool.description, said
+    assert tool.input_schema["properties"]["hours"]["default"] == server.DEFAULT_HOURS == 6
+    assert "start" not in tool.input_schema.get("required", [])
+    forecast = tool.output_schema["$defs"]["Forecast"]["properties"]
+    assert {"available_from", "available_to"} <= set(forecast)
+
+
+def test_how_many_hours_come_back_by_default_is_a_setting():
+    import subprocess
+    import sys
+
+    program = (
+        "import asyncio, app.server as s;"
+        "[t] = asyncio.run(s.mcp.list_tools());"
+        "print(s.DEFAULT_HOURS, t.input_schema['properties']['hours']['default'])"
+    )
+    env = {"PATH": "", "CHAT_LOG": "off", "TRAFFIC_LOG": "off", "FORECAST_DEFAULT_HOURS": "12"}
+    done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, env=env,
+                          cwd=FIXTURES.parents[2])
+
+    assert done.stdout.split() == ["12", "12"], done.stderr[-400:]
 
