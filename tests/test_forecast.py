@@ -368,3 +368,19 @@ def test_a_failed_call_is_logged(tmp_path, handler, http_status, error):
 
     [call] = rows(db, "SELECT * FROM external_api_calls")
     assert (call["status"], call["http_status"], call["error"]) == ("error", http_status, error)
+
+
+@pytest.mark.parametrize("start", ["2023-10-06T08:00", "2099-01-01T00:00"])
+def test_a_start_outside_the_data_says_so(start):
+    forecast = _run(_ok, start=start)
+
+    assert forecast.hourly == ()
+    assert forecast.available_from in forecast.no_data
+    assert forecast.available_to in forecast.no_data
+
+
+def test_a_start_inside_the_data_has_nothing_to_explain():
+    forecast = _run(_ok, start="+1dT00:00")
+
+    assert forecast.hourly
+    assert forecast.no_data is None

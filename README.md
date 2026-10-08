@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that returns live wind
 forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
-"racetrack", "crissy" — to launch coordinates, then fetches conditions from
+"jeri", "los lances" — to launch coordinates, then fetches conditions from
 [Open-Meteo](https://open-meteo.com).
 
 ## Layout
@@ -111,9 +111,10 @@ Anything else is refused with what is accepted.
 The data reaches about two days, today and tomorrow from local midnight
 (`FORECAST_DAYS` in `app/forecast.py`). A window that runs past the end comes
 back shorter, and one that begins outside it, before or after, comes back with
-no rows. Either way `available_to` says where the data stops, so a question
-about Friday can be answered with "the forecast ends Tuesday night" rather
-than a guess.
+no rows and a `no_data` message saying that `current` is the wind now, not at
+the time asked about. Either way `available_to` says where the data stops, so
+a question about Friday can be answered with "the forecast ends Tuesday night"
+rather than a guess.
 
 **A fuzzy match below a confidence bar is not acted on.** A typo of a known
 spot scores well above it; a coincidental overlap of letters does not
@@ -422,7 +423,7 @@ Add `https://<PUBLIC_HOST><MCP_PATH>` as a custom connector — both values come
 from `.env` on the server. That URL is the only MCP one it answers on; every other
 path (other than `/demo` and `/chat`) is a 404.
 
-Then just ask: *"is Crissy on right now?"*, *"wind at 3rd ave and Sherman
+Then just ask: *"is Crissy on right now?"*, *"wind at Tarifa and Dakhla
 tomorrow morning?"* The client calls the tool on its own.
 
 ## Attribution

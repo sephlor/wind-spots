@@ -5,8 +5,10 @@ Get wind forecasts for lat/long from Open-Meteo.
 import os
 import re
 from datetime import datetime, timedelta
+from typing import Annotated
 
 import httpx
+from pydantic import Field
 
 from app.audit import TrafficLog
 from app.models import response_dataclass
@@ -81,6 +83,10 @@ class Forecast:
     # saying so is the only honest answer.
     available_from: str
     available_to: str
+    # Why `hourly` is empty, when it is because `start` fell outside the data.
+    # Empty rows on their own read as nothing to report, and `current` sitting
+    # beside them gets passed off as the answer for the time asked about.
+    no_data: Annotated[str | None, Field(exclude_if=lambda value: value is None)] = None
 
 
 # A caller does not know what day it is where the spot is. Asked about
@@ -258,6 +264,7 @@ async def fetch_forecast(
         first = next((i for i, stamp in enumerate(times) if stamp[:13] >= begin), len(times))
         if start is not None and begin < times[0][:13]:
             first = len(times)
+        available_from, available_to = times[0][:16], times[-1][:16]
 
         return Forecast(
             current=CurrentConditions(
@@ -280,8 +287,16 @@ async def fetch_forecast(
                 # caller asking for more hours than exist gets what exists.
                 for i in range(first, min(first + hours, len(times)))
             ),
-            available_from=times[0][:16],
-            available_to=times[-1][:16],
+            available_from=available_from,
+            available_to=available_to,
+            no_data=(
+                f"There is no forecast for {begin}:00. Data for this spot runs "
+                f"from {available_from} to {available_to} only. `current` is "
+                "the wind right now, not at the time asked about. Tell the "
+                "user the forecast does not reach that time."
+                if start is not None and first == len(times)
+                else None
+            ),
         )
     except (KeyError, IndexError, TypeError) as exc:
         raise ForecastUnavailable(

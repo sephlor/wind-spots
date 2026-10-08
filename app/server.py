@@ -79,32 +79,45 @@ TRANSPORT_SECURITY = TransportSecuritySettings(
 
 
 # Request types
+# The docstrings and field descriptions on these two are published in the
+# tool's input schema, so they are written for whoever is calling the tool.
+# Notes for whoever maintains it go in comments.
+
+
+# If `name` matches a known spot, that spot's own coordinates win: they mark
+# the launch, and a caller's approximation of the same place is no improvement.
 @dataclass
 class SpotQuery:
-    """One spot to check.
+    """A spot given with coordinates, for a place this tool does not know by
+    name or a position the user supplied. For a name on its own, send a plain
+    string instead."""
 
-    `lat`/`lon` are a fallback for names this server has never heard of. If
-    `name` does match a known spot, that spot's own coordinates win -- they
-    mark the launch, and a caller's approximation of the same place is not an
-    improvement.
-    """
+    name: Annotated[str, Field(description="What to call the place: the user's own words for it.")]
+    lat: Annotated[
+        float | None,
+        Field(description="Latitude in decimal degrees, north positive. One or two decimal places is enough."),
+    ] = None
+    lon: Annotated[
+        float | None,
+        Field(description="Longitude in decimal degrees, east positive (the Americas are negative)."),
+    ] = None
 
-    name: str
-    lat: float | None = None
-    lon: float | None = None
 
-
+# A separate class so the tool's input stays decoupled from the resolver's GeoBias.
 @dataclass
 class NearHint:
-    """Roughly where the question is being asked from.
+    """Roughly where the user is, or the area they are asking about. A hint
+    for choosing between places with the same name, not a precise position."""
 
-    A separate class so the tool's input stays decoupled from the resolver's
-    GeoBias.
-    """
-
-    lat: float
-    lon: float
-    radius_km: float | None = None
+    lat: Annotated[float, Field(description="Latitude in decimal degrees, north positive. One decimal place is enough.")]
+    lon: Annotated[
+        float,
+        Field(description="Longitude in decimal degrees, east positive (the Americas are negative). One decimal place is enough."),
+    ]
+    radius_km: Annotated[
+        float | None,
+        Field(description="How far from here a place may be and still be looked up on a map. Leave out for the default, 250 km."),
+    ] = None
 
     def as_bias(self) -> GeoBias:
         return GeoBias(lat=self.lat, lon=self.lon, radius_km=self.radius_km)
@@ -298,102 +311,134 @@ async def _published_schema() -> dict:
 @mcp.tool()
 @TRAFFIC_LOG.logs_calls(max_spots=MAX_SPOTS_PER_REQUEST, schema=_published_schema)
 async def get_wind_forecast(
-    spots: list[SpotQuery | str],
-    hours: int = DEFAULT_HOURS,
-    near: NearHint | None = None,
-    start: str | None = None,
+    spots: Annotated[
+        list[SpotQuery | str],
+        Field(
+            description="Every place the user asked about, in one call. Each is a plain string, the name "
+            'exactly as the user said it (["Jeri"], ["Tarifa", "Dakhla"]), or an object with name, lat and '
+            "lon for a position the user gave or a place that came back unresolved."
+        ),
+    ],
+    hours: Annotated[
+        int,
+        Field(description="How many hourly rows to return, counting from `start`. Enough to cover the time asked about."),
+    ] = DEFAULT_HOURS,
+    near: Annotated[
+        NearHint | None,
+        Field(
+            description="Roughly where the user is or which area they mean, as lat and lon to one decimal. "
+            "Send it whenever you know it."
+        ),
+    ] = None,
+    start: Annotated[
+        str | None,
+        Field(
+            description='When the hourly rows begin, in the spot\'s local time. Leave out only for a question about now. "tomorrow", '
+            '"tomorrow 08:00", "tomorrow morning", "today 18:00", "evening", or a date such as "2026-05-18" or '
+            '"2026-05-18T08:00". 24-hour HH:MM, no time zone.'
+        ),
+    ] = None,
     ctx: Context | None = None,
 ) -> ForecastResponse:
-    """Get the REAL, live wind forecast (speed, gusts, direction) for one or more
-    wind-sports spots -- kiting, windsurfing, wingfoiling, sailing -- from the
-    Open-Meteo weather API.
+    """Get the real, current wind forecast -- speed, gusts and direction, hour by
+    hour -- for one or more places people kite, windsurf, wingfoil or sail,
+    anywhere in the world. Wind is in knots and temperature in Fahrenheit. The
+    numbers come from the Open-Meteo weather API.
 
-    ALWAYS use this tool when the user asks about wind, gusts, kiting,
-    windsurfing, wingfoiling, sailing, or whether a spot is "on" or worth going
-    out. NEVER answer from memory or estimate conditions yourself: your training
-    data has no knowledge of current conditions and any guess will be wrong.
-    Call this tool and report the numbers it returns.
+    USE IT for any question about wind, gusts, or whether a spot is "on" or worth
+    going out at. Never answer from memory, from the season or from what a place
+    is usually like: you have no knowledge of current conditions, and a guess
+    will be wrong. Call this and report the numbers it returns.
 
-    PASS ANY NAME THROUGH. If the user's wording looks like a riding, launch or
-    sailing spot anywhere in the world -- a beach, a lake, a reservoir, a well
-    known destination, or local slang like "A4", "the Racetrack", "3rd Ave" --
-    send it as written rather than deciding it is out of scope. This tool knows
-    a lot of folk vocabulary that no map carries. Let it tell you what it can
-    and cannot resolve; do not pre-filter on its behalf.
+    ARGUMENTS
 
-    FORMAT: `spots` is a list. Each item is EITHER a plain string naming the
-    spot (e.g. "Crissy Field") OR an object {"name": ..., "lat": ..., "lon": ...}.
+    `spots` (required): every place the user asked about, in ONE call, as a list.
+    Up to 25; do not call once per spot.
+    - Send each as a plain string, exactly as the user said it: ["Jeri"],
+      ["Tarifa", "Dakhla"], ["3rd Ave"]. Do not correct, translate or expand it,
+      and do not add a country or region to it. Nicknames, local slang and
+      misspellings are matched as written, against spots all over the world;
+      a tidied-up name can miss where the user's own words would have hit.
+    - Do not decide a name is out of scope. Send it and let this tool say what
+      it can and cannot place.
+    - Use the object form {"name": ..., "lat": ..., "lon": ...} only when the
+      user gave you coordinates, or when a name has already come back
+      unresolved and you know roughly where it is. A name this tool knows is
+      forecast at its own launch, so adding coordinates to it gains nothing.
 
-    - Use the PLAIN STRING form by default, for every name you have not already
-      been told this tool cannot resolve. This is the form that lets the tool
-      recognize a spot and use its own launch coordinates, which are better
-      than any coordinates you could supply.
-    - Use the OBJECT form when a spot comes back unresolved and you know roughly
-      where it is, or when the user has given you coordinates directly. Supply
-      approximate lat/lon from your own knowledge -- one or two decimal places
-      is fine. Results from supplied coordinates come back with a "note" marking
-      them uncurated; pass that along rather than presenting them as verified
-      launches.
+    `near` (send it whenever you can): {"lat": ..., "lon": ...}, roughly where
+    the user is or which area they mean, to one decimal place. Take it from
+    whatever they have told you: their city, their region, a spot they
+    mentioned earlier. It does two things.
+    - It chooses between places that share a name. There is a Long Beach in
+      California, another in New York, another in Barbados; without `near`
+      this tool cannot tell which is meant, and picks one.
+    - It lets this tool look up a town or landmark it has no spot for, if that
+      place is within about 250 km of `near`. Without `near`, a name this tool
+      does not know is not looked up at all.
+    It never filters spots out and never overrides a name this tool knows. Do
+    not ask the user where they are just to fill it in, do not assume a
+    location they have not given, and do not send a precise position.
 
-    If a spot comes back with an error and you do NOT know where it is, retry it
-    once as an object only if you can place it; otherwise tell the user plainly
-    that you could not find it. Do not invent coordinates for a place you do not
-    recognize, and do not put a city centre where a launch should be.
+    `start`: when the hourly rows begin, in the spot's own local time. Leave it
+    out ONLY when the question is about now. If the user names any other time
+    -- tomorrow, this evening, 3 pm -- you must send it, or the rows you get
+    back are for the wrong hours. You do not know today's date, so name the
+    day rather than guessing one:
+    - "tomorrow", "tomorrow 08:00", "today 18:00", or just "18:00" for today.
+    - "tomorrow morning", "afternoon", "evening", "night": morning starts at
+      06:00, afternoon at 12:00, evening at 17:00, night at 20:00.
+    - A date, "2026-05-18" or "2026-05-18T08:00", once you have read today's
+      date from `current.time` in a result.
+    Clock times are 24-hour HH:MM: "08:00", not "8am". No time zone, and
+    nothing else: "next Friday" or "this weekend" is refused.
 
-    A spot may instead come back with "needs_confirmation": true and a list of
-    "candidates". That means the name only loosely matched known spots and NO
-    forecast was fetched. Ask the user which candidate they meant (or none),
-    then ask again with that candidate's exact name. Never present a
-    candidate's wind as the answer for the name the user gave.
+    `hours` (optional): how many hourly rows to return from `start`. Ask for
+    enough to cover the question: the default suits "this afternoon"; for
+    "tomorrow 8 to 11" send start "tomorrow 08:00" and hours 4.
 
-    SAY WHERE THE USER IS, using `near`: {"lat": ..., "lon": ...}. Spot names are
-    local vocabulary and they repeat -- there is a Long Beach in California,
-    another in New York, another in Barbados, another on Vancouver Island -- and
-    `near` is how this tool knows which one you mean. Pass the user's rough area
-    on EVERY call, from whatever you already know of them: their city, a spot
-    they mentioned earlier, where they said they ride. One decimal place (~11 km)
-    is enough, and a whole region ("the Bay Area", "Tarifa") is what this is for.
-    Do NOT ask the user for their location just to fill this in, and do not send
-    a precise position -- this is a hint for ranking, not a fix on anybody. Add
-    "radius_km" only if "around here" means something unusual for this user.
+    WHAT COMES BACK
 
-    `near` only chooses between places that share a name. It never filters spots
-    out and never overrides a match on a known spot. Left out, this tool has no
-    way to tell a local question from a famous namesake.
+    `forecasts` has one entry per spot, in the order you sent them. Each stands
+    alone: one failing never affects the others.
 
-    It also lets this tool look up a name it has no record of: a town or
-    landmark near `near` is found on a map and comes back with tier "geocoded"
-    and a note. That is the place's map position, not a launch, so say so. A name
-    that is not near `near` is not looked up at all, and comes back unresolved.
+    A forecast has `current` (conditions now, and `current.time`, the local
+    date and time at that spot), `hourly` (one row per hour), and
+    `available_from` / `available_to`. Every time is LOCAL TO THAT SPOT and
+    carries its date: "2026-05-18T08:00" is 8 am on the 18th there. Say times
+    in that local time. Speeds are knots (`wind_speed_kt`, `wind_gusts_kt`).
 
-    Pass EVERY spot the user wants in a SINGLE call, as a list -- even if it is
-    only one spot (e.g. ["Crissy Field"]). They are fetched concurrently. Do not
-    call this tool once per spot. At most 25 spots per call; anything beyond that
-    comes back as a per-spot error.
+    `spot` is the place that was matched. When it is not what the user typed,
+    tell them which place you are reporting, and if you were given no `near`
+    and the name could be somewhere else, say where this one is or ask.
 
-    TIME. Every time in a result is LOCAL TO THAT SPOT and carries its date:
-    "2026-05-18T08:00" is 8 am on the 18th where the spot is. `current.time` is
-    the date and time there right now -- you do not otherwise know today's date,
-    so read it from there before working out "tomorrow" or "this evening".
+    `note`, when present, has to be passed on. A place found on a map comes
+    back with tier "geocoded": that is a town's map position, not a launch.
+    Coordinates you supplied come back marked uncurated.
 
-    `hourly` is one row per hour. `start` is when the rows begin and `hours` is
-    how many there are. Leave `start` out for "from now". To ask about another
-    time, pass `start` as a local date ("2026-05-18", the start of that day) or
-    a local date and time ("2026-05-18T08:00"), with no time zone. For
-    "tomorrow morning", that is tomorrow's date at 08:00 and a few hours; for
-    "6 pm today", today's date at 18:00. Do not answer about an hour you have
-    no row for: ask again with a `start` that reaches it.
+    "needs_confirmation": true with `candidates` means the name only loosely
+    matched and NO forecast was fetched. Ask the user which candidate they
+    meant, or none, then call again with that candidate's exact name. Never
+    give a candidate's wind as the answer for the name the user used.
 
-    The data covers about TWO DAYS: today and tomorrow. `available_from` and
-    `available_to` on each forecast say exactly which hours exist for that
-    spot. Rows stop at `available_to`, and a `start` outside the range returns
-    no rows: read `current.time` and ask again with a date inside it.
-    If the user asks about a time outside that range -- "Friday", "next week" --
-    say that the forecast only reaches `available_to`. Never fill the gap with
-    a guess, a seasonal average or the nearest rows you happen to have.
+    `error` means that spot got no forecast. If the name was not found and you
+    know roughly where the place is, try once more in the object form;
+    otherwise tell the user plainly you could not find it. Do not invent
+    coordinates for a place you do not recognise, and do not put a city centre
+    where a launch should be.
 
-    Every spot answers independently: one failure returns an "error" for that
-    spot only and never affects the others.
+    HOW FAR AHEAD
+
+    There are about TWO DAYS of data: today and tomorrow. `available_from` and
+    `available_to` say exactly which hours exist for a spot. Rows stop at
+    `available_to`. A `start` outside that range returns no rows and a
+    `no_data` message saying so; `current` is then still the wind right now,
+    and must not be given as the answer for the time the user asked about.
+    - Do not state wind for an hour you have no row for. Call again with a
+      `start` and `hours` that reach it.
+    - If the user asks about a time beyond `available_to` -- "Friday", "next
+      week" -- say the forecast only reaches that far. Never fill the gap with
+      a guess, a seasonal average or the nearest rows you have.
     """
 
     try:
