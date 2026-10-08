@@ -393,3 +393,61 @@ def test_with_the_traffic_log_off_the_record_says_so_with_a_null(tmp_path):
     [result] = [step for step in record["steps"] if step["type"] == "tool_result"]
     assert "traffic_call_id" in result and result["traffic_call_id"] is None
 
+
+class Failing:
+    """A provider whose model call fails the way an HTTP client reports it."""
+
+    model = "fake"
+
+    def __init__(self, status):
+        self.status = status
+
+    def conversation(self, *, system_prompt, tools):
+        return self
+
+    async def say(self, text):
+        import httpx
+
+        request = httpx.Request("POST", "https://model.example/v1/chat/completions")
+        response = httpx.Response(self.status, request=request, json={"error": {"message": "nope"}})
+        response.raise_for_status()
+
+
+def test_a_model_out_of_quota_is_said_to_be_that_and_not_unreachable(tmp_path, caplog):
+    log = tmp_path / "chat.jsonl"
+    http, _ = client(Failing(429), log_path=str(log))
+
+    with caplog.at_level(logging.WARNING, logger="app.chat"):
+        reply = send(http, "wind at ob now")
+
+    assert reply.status_code == 503
+    assert "usage limit" in reply.json()["error"] and "could not be reached" not in reply.json()["error"]
+    # The server's own log says so too, with the status the model gave.
+    assert any("429" in record.getMessage() for record in caplog.records)
+
+
+def test_any_other_model_failure_is_still_unreachable(tmp_path):
+    http, _ = client(Failing(500), log_path=str(tmp_path / "chat.jsonl"))
+
+    reply = send(http, "wind at ob now")
+
+    assert (reply.status_code, reply.json()["error"]) == (502, "The model could not be reached.")
+
+
+@pytest.mark.parametrize("status, stop", [(429, "quota"), (500, "error")])
+def test_an_exchange_that_failed_is_still_written_down(tmp_path, status, stop):
+    """Otherwise the questions asked while the model was down are the ones
+    nobody ever gets to read."""
+    log = tmp_path / "chat.jsonl"
+    http, page = client(Failing(status), log_path=str(log))
+
+    send(http, "wind at ob now")
+
+    [record] = [json.loads(line) for line in log.read_text().splitlines()]
+    assert record["stop_reason"] == stop and record["final_answer"] is None
+    assert str(status) in record["error"]
+    assert [step["text"] for step in record["steps"] if step["type"] == "user"] == ["wind at ob now"]
+    assert record["task"]["message"] == 1
+    # It did not use up one of the conversation's messages.
+    assert all(conversation.messages == 0 for conversation in page._sessions.values())
+

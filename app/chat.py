@@ -25,6 +25,7 @@ from dataclasses import asdict
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 
+import httpx
 from pydantic_core import to_jsonable_python
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
@@ -163,28 +164,55 @@ class ChatPage:
                 {"error": "This conversation has reached its limit. Start a new one."}, status_code=429
             )
 
+        # The record exists before the model is asked anything, so an exchange
+        # that fails is still written down: what was asked, and why no answer
+        # came. A question nobody could answer is worth as much to read later
+        # as one that was answered.
+        record = conversation.record()
+        record.add_user(message)
+        started_at = time.monotonic()
         try:
             async with self._budget:
-                reply, calls, record = await self._answer(conversation, message)
+                reply, calls = await self._answer(conversation, message, record, started_at)
         except BudgetExhausted:
             return JSONResponse(
                 {"error": "The demo's daily limit is spent. It resets at 00:00 UTC."}, status_code=503
             )
-        except Exception:  # noqa: BLE001 -- a failing model must not become a traceback page
-            return JSONResponse({"error": "The model could not be reached."}, status_code=502)
+        except Exception as exc:  # noqa: BLE001 -- a failing model must not become a traceback page
+            return self._failed(conversation, record, started_at, exc)
 
         conversation.messages += 1
         self._write(record)
         return JSONResponse({"session": conversation.id, "reply": reply, "calls": calls})
 
+    def _failed(
+        self, conversation: Conversation, record: Trajectory, started_at: float, exc: Exception
+    ) -> Response:
+        """Say what happened, to the server's log, to the chat log and to the visitor.
+
+        A model that has run out of quota is not a model that is down: the
+        visitor only has to wait, and whoever runs this has a different thing
+        to fix. The exchange does not count against the conversation's limit.
+        """
+        limited = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429
+        record.stop_reason = StopReason.QUOTA if limited else StopReason.ERROR
+        record.error = f"{type(exc).__name__}: {exc}"
+        record.duration_ms = int((time.monotonic() - started_at) * 1000)
+        logger.warning("Chat exchange failed in conversation %s: %s", conversation.id, record.error)
+        self._write(record)
+        if limited:
+            return JSONResponse(
+                {"error": "The model behind this demo has reached its usage limit for now. Try again later."},
+                status_code=503,
+            )
+        return JSONResponse({"error": "The model could not be reached."}, status_code=502)
+
     async def _answer(
-        self, conversation: Conversation, message: str
-    ) -> tuple[str, list[dict], Trajectory]:
-        """One exchange: the model speaks, runs what it asks for, and speaks again."""
-        record = conversation.record()
-        record.add_user(message)
+        self, conversation: Conversation, message: str, record: Trajectory, started_at: float
+    ) -> tuple[str, list[dict]]:
+        """One exchange: the model speaks, runs what it asks for, and speaks
+        again. Each step is added to `record` as it happens."""
         calls: list[dict] = []
-        started_at = time.monotonic()
         turn = await conversation.model_side.say(message)
 
         for _ in range(MAX_MODEL_CALLS):
@@ -200,10 +228,10 @@ class ChatPage:
                     # The model stopped without saying anything. The visitor
                     # gets something to act on, and the record says what happened.
                     record.stop_reason = StopReason.NO_ANSWER
-                    return "The model didn't answer. Try asking again.", calls, record
+                    return "The model didn't answer. Try asking again.", calls
                 record.final_answer = turn.text
                 record.stop_reason = StopReason.FINAL_ANSWER
-                return turn.text, calls, record
+                return turn.text, calls
 
             results = []
             for call in turn.tool_calls:
@@ -223,7 +251,7 @@ class ChatPage:
 
         record.stop_reason = StopReason.MAX_TURNS
         record.duration_ms = int((time.monotonic() - started_at) * 1000)
-        return "I got stuck looking that up. Try asking a different way.", calls, record
+        return "I got stuck looking that up. Try asking a different way.", calls
 
     async def _run(self, call: ToolCall, session_id: str) -> tuple[bool, dict, int | None]:
         """Run one tool call, and say which traffic row it wrote, if it wrote

@@ -207,6 +207,11 @@ purpose. A write that fails later loses that one exchange rather than failing
 the visitor; it is counted, and warned about in the server's log on the first
 failure and every tenth after.
 
+An exchange the model could not answer is written down too, with why: `quota`
+when the model refused for its usage limit, `error` for anything else. The
+visitor is told which, since one means wait and the other means it is broken,
+and the reason goes to the server's log.
+
 Locally the default path is not writable, so say where the log goes:
 
 ```bash
