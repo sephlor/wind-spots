@@ -1,7 +1,7 @@
 // The run viewer: one trajectory, read step by step.
 // Plain scripts loaded in order by index.html; they share one global scope.
 
-function renderStep(step) {
+function renderStep(step, index, r, file) {
   if (step.type === "user") {
     const simulated = step.simulated ? " simulated" : "";
     return el("div", { class: "step user" + simulated },
@@ -24,7 +24,8 @@ function renderStep(step) {
   if (step.type === "tool_result") {
     const label = `${step.is_error ? "ERROR" : "RESULT"} ${step.name} · ${step.duration_ms} ms`;
     return el("div", { class: "step tool_result" + (step.is_error ? " is_error" : "") },
-      el("details", {}, el("summary", { class: "who" }, label), el("pre", {}, JSON.stringify(step.result, null, 2))));
+      el("details", {}, el("summary", { class: "who" }, label), el("pre", {}, JSON.stringify(step.result, null, 2))),
+      renderTraffic(step, index, r, file));
   }
   return el("pre", {}, JSON.stringify(step, null, 2));
 }
@@ -80,7 +81,7 @@ function renderDetail(r, file) {
     renderFindings(r),
     el("dl", {}, facts.map(([key, value]) => [el("dt", {}, key), el("dd", {}, value)])),
     el("details", {}, el("summary", { class: "small" }, "system prompt"), el("pre", {}, r.system_prompt)),
-    r.steps.map(renderStep),
+    r.steps.map((step, index) => renderStep(step, index, r, file)),
     el("div", { class: "end" },
       el("span", { class: "stop " + r.stop_reason }, r.stop_reason ?? "-"),
       `, ${calls(r)} tool call(s), ${r.usage.input_tokens} in / ${r.usage.output_tokens} out tokens, ${r.duration_ms ?? 0} ms`,

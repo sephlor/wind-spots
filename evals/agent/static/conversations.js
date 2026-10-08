@@ -108,7 +108,7 @@ function renderExchange(r) {
     labelsOf(r).map(renderLabel),
     renderLabelForm(r, $("file").value),
     renderFindings(r),
-    r.steps.map(renderStep),
+    r.steps.map((step, index) => renderStep(step, index, r, $("file").value)),
     r.error ? el("pre", { class: "stop error" }, r.error) : null);
 }
 

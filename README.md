@@ -338,7 +338,8 @@ sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots ord
 
 The viewer's Chat tab reads `latest/` (see
 [evals/agent/README.md](evals/agent/README.md)). It shows each conversation as
-one chat, and has a form under each exchange to label it. Those labels stay in this folder, beside the
+one chat, opens any tool call onto the traffic rows it wrote, and has a form
+under each exchange to label it. Those labels stay in this folder, beside the
 snapshots and never in the repo:
 
 ```

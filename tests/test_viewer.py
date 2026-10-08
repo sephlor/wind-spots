@@ -185,6 +185,46 @@ def test_a_change_is_only_taken_as_json(http, folders, graded):
     assert not (folders / "labels.jsonl").exists()
 
 
+def test_a_tool_calls_traffic_rows_are_served_and_say_how_they_were_found(http, folders):
+    from app.audit import SpotRecord, TrafficLog, schema_fingerprint
+
+    log = TrafficLog(folders / "data" / "latest" / "traffic.db")
+
+    def logged(ts, session):
+        return log.record_call(
+            ts=ts, duration_ms=40, schema=schema_fingerprint({}), request={"spots": ["crissy"], "hours": 6, "near": None},
+            response=None, spots=[SpotRecord(0, "crissy", "string", resolution_outcome="resolved", forecast_status="ok")],
+            client_name="wind-chat-web", session_id=session,
+        )
+
+    old_row = logged("2026-10-07T23:00:02.000+00:00", None)
+    new_row = logged("2026-10-08T09:00:02.000+00:00", "s2")
+
+    def exchange(trajectory_id, session, started, **result):
+        return {"trajectory_id": trajectory_id, "task_id": session, "task": {"source": "chat", "session": session},
+                "started_at": started, "duration_ms": 5000, "steps": [
+                    {"type": "user", "text": "is crissy on?"},
+                    {"type": "model", "text": None, "tool_calls": [{"id": "c0", "name": "get_wind_forecast", "args": {"spots": ["crissy"]}}]},
+                    {"type": "tool_result", "call_id": "c0", "name": "get_wind_forecast", "is_error": False, "result": {}, **result}]}
+
+    (folders / "data" / "latest" / "chat.jsonl").write_text(
+        json.dumps(exchange("before", "s1", "2026-10-07T23:00:00+00:00")) + "\n"
+        + json.dumps(exchange("after", "s2", "2026-10-08T09:00:00+00:00", traffic_call_id=new_row)) + "\n"
+        + json.dumps(exchange("lost", "s3", "2026-10-09T09:00:00+00:00")) + "\n"
+    )
+
+    def ask(trajectory_id, step=2):
+        return http.get("/api/chat/traffic", params={"run": "chat.jsonl", "trajectory_id": trajectory_id, "step": step})
+
+    linked, guessed, lost = ask("after").json(), ask("before").json(), ask("lost").json()
+    assert (linked["match"], linked["call"]["id"], linked["spots"][0]["resolution_outcome"]) == ("exact", new_row, "resolved")
+    assert (guessed["match"], guessed["call"]["id"]) == ("guess", old_row) and "best guess" in guessed["reason"]
+    assert (lost["match"], lost["call"]) == ("none", None) and "No traffic row matches" in lost["reason"]
+    assert ask("after", step=1).status_code == 400
+    assert ask("after", step="two").status_code == 400
+    assert ask("nobody").status_code == 400
+
+
 def test_a_run_is_served_with_what_was_looked_for_in_it_and_what_was_found(http, folders):
     (folders / "tasks.jsonl").write_text(json.dumps({
         "id": "coyote-6pm", "prompt": "p", "notes": "n",

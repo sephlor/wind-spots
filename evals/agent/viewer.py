@@ -18,6 +18,11 @@ folder, and the chat log from the snapshot folder `scripts/pull_logs.py`
 writes (--data, or WIND_DATA, or ~/wind-data). --runs, --labels and --tasks
 point the first of those somewhere else, for looking at a copy.
 
+Each tool call in a chat exchange opens onto what the traffic log holds for
+it: how each spot resolved, and every outbound request the tool made. The row
+is the one the exchange recorded, or for older exchanges a best guess, marked
+as one.
+
 A run or a chat exchange is labelled where it is read: a verdict, the
 failure modes that apply, a note. Labels are appended to the source's own file,
 so chat labels stay with the private data and never reach labels.jsonl.
@@ -33,6 +38,8 @@ and everything it shows comes from the routes under /api/:
                                         failure modes grade.py looked for in it and which it found
     GET  /api/<source>/labels           every label, the tally, and what the words mean
     POST /api/<source>/labels           label one trajectory
+    GET  /api/<source>/traffic          the traffic log's rows for one tool call:
+                                        ?run=<file>&trajectory_id=<id>&step=<index of the tool result>
 """
 
 import argparse
@@ -185,6 +192,18 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
         )
         return JSONResponse({"label": label, "tally": source.tally()}, status_code=201)
 
+    async def traffic(request: Request) -> Response:
+        source = source_of(request)
+        asked = request.query_params
+        try:
+            step = int(asked.get("step", ""))
+        except ValueError:
+            raise Rejected("step must be the index of a tool result") from None
+        record = source.find(asked.get("run", ""), asked.get("trajectory_id", ""))
+        if record is None:
+            raise Rejected(f"no trajectory {asked.get('trajectory_id')} in {asked.get('run')}")
+        return JSONResponse(source.traffic_for(record, step))
+
     async def not_json(request: Request, exc: Exception) -> Response:
         return JSONResponse({"error": "Send application/json."}, status_code=415)
 
@@ -202,6 +221,7 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
             Route("/api/{source}/runs/{name}", run),
             Route("/api/{source}/labels", labels, methods=["GET"]),
             Route("/api/{source}/labels", add_label, methods=["POST"]),
+            Route("/api/{source}/traffic", traffic),
             Mount("/static", FreshStaticFiles(directory=STATIC)),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=hosts)],

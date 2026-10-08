@@ -131,6 +131,16 @@ Beyond the steps themselves, it shows what the record carries about a run:
   each model call how long it took, how many attempts it needed and how long it
   waited. A run that was slow because it sat out a rate limit reads that way.
 
+- **The traffic log**, on a chat exchange: each tool result folds open onto the
+  row that call wrote to the server's traffic log, from the pulled snapshot.
+  It shows the call, how each spot resolved (outcome, match type, score, tier,
+  distance, forecast status) and every outbound request with its provider,
+  purpose, status and duration. The row is the one the exchange recorded
+  (`traffic_call_id`). For exchanges logged before that existed it is matched
+  by client name, time and arguments and marked **best guess**; when nothing
+  fits, the panel says so. Eval runs are made with the traffic log off, and
+  the panel says that instead.
+
 A column or filter appears only when the open file has something to put in it,
 so an old run file looks as it always did.
 
@@ -155,7 +165,7 @@ it answers only requests addressed to localhost.
 | `labels.py` | the one list of failure modes, the verdicts, and how a judgement is stored |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
 | `store.py` | everything kept on disk, read and written in one place: runs, labels, tasks, and the pulled chat log and traffic log |
-| `viewer.py`, `static/` | a local web page over the store: read runs and chat conversations, and label them |
+| `viewer.py`, `static/` | a local web page over the store: read runs and chat conversations, label them, and open a tool call onto its traffic rows |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's
