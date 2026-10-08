@@ -27,6 +27,7 @@ prints a transcript of each as it finishes, and ends with a summary table.
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import pathlib
@@ -49,13 +50,15 @@ from evals.agent.openai_chat import DEFAULT_BASE_URL, OpenAIChatProvider  # noqa
 from evals.agent.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
 from evals.agent.show import summary, transcript  # noqa: E402
 from evals.agent.trajectory import StopReason  # noqa: E402
-from app.replay import Recording  # noqa: E402
+from app.replay import Recording, geocode_replay  # noqa: E402
 from app.server import TRAFFIC_LOG, mcp  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 TASKS = HERE / "tasks.jsonl"
 RUNS = HERE / "runs"
 FIXTURES = HERE / "fixtures"
+# Names looked up while a recording is replayed are answered from here.
+GEOCODES = FIXTURES / "geocode" / "names.json"
 
 # The local default is an instruct model rather than a reasoning one: it answers
 # from the tool result instead of talking itself through the problem first.
@@ -205,6 +208,7 @@ async def main() -> None:
                         # then, so setting it here reaches a server that was
                         # imported long before.
                         os.environ["FORECAST_REPLAY"] = str(recording)
+                        os.environ["GEOCODE_REPLAY"] = str(GEOCODES) if GEOCODES.exists() else "off"
                         forecasts = Recording(recording).as_dict()
                     for task in tasks:
                         trajectory = await run_task(
@@ -232,6 +236,13 @@ async def main() -> None:
                     break
 
     print("\n" + summary(records))
+    unrecorded = (geocode_replay().unrecorded if replays else [])
+    if unrecorded:
+        # Each was answered as "no such place", which is repeatable but may
+        # not be what the real geocoder says.
+        names = " ".join(json.dumps(name) for name in unrecorded)
+        print(f"\nLooked up with no recording, and answered as unknown: {', '.join(unrecorded)}")
+        print(f"Record them:  .venv/bin/python -m evals.agent.record_geocodes {names}")
     print(f"\nSaved {len(records)} trajectories to {out.relative_to(HERE.parent)}")
 
 

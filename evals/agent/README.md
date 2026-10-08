@@ -140,6 +140,7 @@ and works unchanged under a proxy's path prefix.
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
 | `labels.py` | the failure categories, and how a judgement is stored |
 | `label.py` | CLI: read trajectories one at a time and say what each got wrong |
+| `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
 | `viewer.py`, `viewer.html` | a web page for browsing saved run files, their labels, and the chat log |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
@@ -202,6 +203,30 @@ trajectory records which recording it saw, and a transcript says so.
 Coordinates that were never recorded come back as an error for that spot rather
 than a live call, so a task where the agent invents its own coordinates
 (`sausalito-now`) tests something different under replay.
+
+A recording is the answer to one request, not to any request for those
+coordinates. A new recording keeps what each response was asked for, and a
+request that asks for something else (more days, other units) is refused for
+that spot, naming what differed, instead of being served numbers recorded for
+a different question. The three recordings made before that was kept hold no
+requests; they are taken to have been asked what the client asked then, so
+they go on working until the client's request changes, and then say so.
+
+Names are replayed too. A name the gazetteer does not know goes to Open-Meteo's
+geocoder, and a run that replayed the weather but looked places up live would
+still be reaching the internet, and still not repeatable. While a recording is
+replayed, every lookup is answered from `fixtures/geocode/names.json`:
+Open-Meteo's own responses by name, the shape `evals/resolver` keeps its
+recordings in. A name that is not in the file is answered as an unknown place,
+not an error, and the run lists those at the end with the command to record
+them:
+
+```bash
+.venv/bin/python -m evals.agent.record_geocodes Sausalito "Rio Vista"
+.venv/bin/python -m evals.agent.record_geocodes --again   # look every recorded name up again
+```
+
+Places do not move with the weather, so the one file serves every recording.
 
 Recordings live in `evals/agent/fixtures/` and are kept, for the same reason
 graded runs are: a recording is what a label's numbers were checked against.

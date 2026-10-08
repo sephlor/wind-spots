@@ -46,10 +46,10 @@ os.environ["FORECAST_REPLAY"] = "off"
 import httpx  # noqa: E402
 
 from app.audit import TrafficLog  # noqa: E402
-from app.forecast import ForecastUnavailable, _fetch_payload  # noqa: E402
+from app.forecast import ForecastUnavailable, _fetch_payload, request_params  # noqa: E402
 from app.gazetteer import load_spots  # noqa: E402
 from app.models import Tier  # noqa: E402
-from app.replay import key_for, write  # noqa: E402
+from app.replay import asked_for, key_for, write  # noqa: E402
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 
@@ -191,6 +191,14 @@ def chosen(wanted: list[str], tier: str) -> list:
     return picked
 
 
+def requests_for(keys) -> dict:
+    """What each of these responses answers: the request the forecast client
+    makes today. Kept in the recording, so a later request for something else
+    is refused instead of being handed these."""
+    asked = asked_for(request_params(0, 0))
+    return {key: asked for key in keys}
+
+
 async def top_up(path: pathlib.Path, wanted: list[str], tier: str) -> None:
     """Add the spots this recording lacks, at the moment it was taken."""
     data = json.loads(path.read_text())
@@ -205,6 +213,7 @@ async def top_up(path: pathlib.Path, wanted: list[str], tier: str) -> None:
         return
 
     added = 0
+    new: list[str] = []
     async with httpx.AsyncClient() as client:
         for spot in missing:
             try:
@@ -213,6 +222,7 @@ async def top_up(path: pathlib.Path, wanted: list[str], tier: str) -> None:
                 print(f"  skipped {spot.name}: {exc}")
                 continue
             responses[key_for(spot.lat, spot.lon)] = payload
+            new.append(key_for(spot.lat, spot.lon))
             added += 1
             print(f"  {spot.name}  {payload['current']['time']}  "
                   f"{payload['current']['wind_speed_10m']}/{payload['current']['wind_gusts_10m']} kt")
@@ -226,6 +236,9 @@ async def top_up(path: pathlib.Path, wanted: list[str], tier: str) -> None:
         recorded_at=data["recorded_at"],
         note=data["note"],
         responses=responses,
+        # An archived day is shaped into the answer to today's request. What
+        # the file already held keeps whatever it said, or nothing.
+        requests={**(data.get("requests") or {}), **requests_for(new)},
     )
     print(f"  {added} added, {len(responses)} spots -> {path}")
 
@@ -267,6 +280,7 @@ async def main() -> None:
         recorded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         note=args.note,
         responses=responses,
+        requests=requests_for(responses),
     )
     print(f"\n{len(responses)} spots -> {out}")
     print(f"Replay it with:  FORECAST_REPLAY={out} .venv/bin/python -m evals.agent.run ...")

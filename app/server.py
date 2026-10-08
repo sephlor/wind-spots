@@ -23,7 +23,7 @@ from app.audit import TrafficLog
 from app.forecast import ATTRIBUTION, Forecast, ForecastUnavailable, fetch_forecast, open_meteo_client
 from app.gazetteer import Gazetteer, load_spots
 from app.geocode import ATTRIBUTION as GEOCODE_ATTRIBUTION
-from app.geocode import OpenMeteoGeocoder
+from app.geocode import OpenMeteoGeocoder, open_meteo_geocoding_client
 from app.models import Candidate, GeoBias, Tier, response_dataclass
 from app.resolver import Resolver, needs_confirmation
 from app.chat import ChatPage
@@ -41,7 +41,12 @@ MAX_SUGGESTIONS = 3
 
 TRAFFIC_LOG = TrafficLog.from_env()
 
-RESOLVER = Resolver(Gazetteer(load_spots()), geocoder=OpenMeteoGeocoder(TRAFFIC_LOG))
+# The geocoder gets its client the way forecasts do: per call, from the network
+# or, while a run is replaying a recording, from recorded lookups.
+RESOLVER = Resolver(
+    Gazetteer(load_spots()),
+    geocoder=OpenMeteoGeocoder(TRAFFIC_LOG, clients=open_meteo_geocoding_client),
+)
 
 # Normalize the path
 _configured_path = os.environ.get("MCP_PATH", "").strip().strip("/")

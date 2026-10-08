@@ -9,7 +9,7 @@ import httpx
 from app.audit import TrafficLog
 from app.models import response_dataclass
 from app.ratelimit import BudgetExhausted, DailyBudget
-from app.replay import Recording
+from app.replay import Recording, replay_path
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 
@@ -74,17 +74,15 @@ def open_meteo_client() -> httpx.AsyncClient:
     With FORECAST_REPLAY set to a recording, it answers from that file instead
     of the network: see app/replay.py for why a run would want that.
     """
-    recorded = os.environ.get("FORECAST_REPLAY", "").strip()
-    if not recorded or recorded.lower() == "off":
+    recorded = replay_path()
+    if recorded is None:
         return httpx.AsyncClient()
     return httpx.AsyncClient(transport=Recording(recorded).transport())
 
 
-async def _fetch_payload(
-    client: httpx.AsyncClient, lat: float, lon: float, log: TrafficLog
-) -> dict:
-    """One upstream call. Raises ForecastUnavailable; never returns partial data."""
-    params = {
+def request_params(lat: float, lon: float) -> dict:
+    """What Open-Meteo is asked for one location."""
+    return {
         "latitude": lat,
         "longitude": lon,
         # Right now, at the 10 m standard measurement height.
@@ -98,6 +96,13 @@ async def _fetch_payload(
         "timezone": "auto",
         "forecast_days": FORECAST_DAYS,
     }
+
+
+async def _fetch_payload(
+    client: httpx.AsyncClient, lat: float, lon: float, log: TrafficLog
+) -> dict:
+    """One upstream call. Raises ForecastUnavailable; never returns partial data."""
+    params = request_params(lat, lon)
 
     async with log.logged_external_call(
         provider="open-meteo", purpose="forecast", lat=lat, lon=lon

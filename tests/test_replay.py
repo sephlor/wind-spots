@@ -8,7 +8,7 @@ import pytest
 
 from app.audit import TrafficLog
 from app.forecast import ForecastUnavailable, fetch_forecast, open_meteo_client
-from app.replay import Recording, key_for, write
+from app.replay import LEGACY_REQUEST, GeocodeRecording, Recording, asked_for, geocode_replay, key_for, write
 
 CRISSY = (37.8043, -122.4658)
 
@@ -164,3 +164,176 @@ def test_what_is_recorded_can_be_replayed(tmp_path):
     forecast = forecast_for(httpx.AsyncClient(transport=Recording(path).transport()), *CRISSY)
 
     assert forecast.current.time == "2026-10-07T10:30"
+
+
+# --- A recording answers one request, not any request -------------------------
+
+FIXTURES = __import__("pathlib").Path(__file__).resolve().parents[1] / "evals" / "agent" / "fixtures"
+
+
+def test_recordings_from_before_requests_were_kept_still_fit_what_is_asked_today():
+    """The three recordings the labels were made against hold no requests.
+    They were all asked what the client asks now, and must go on being served."""
+    from app.forecast import request_params
+
+    assert asked_for(request_params(37.8043, -122.4658)) == LEGACY_REQUEST
+    kept = sorted(FIXTURES.glob("*.json"))
+    assert len(kept) >= 3
+    for path in kept:
+        recording = Recording(path)
+        lat, lon = next(iter(recording.responses)).split(",")
+        forecast = forecast_for(httpx.AsyncClient(transport=recording.transport()), float(lat), float(lon))
+        assert forecast.hourly, path.name
+
+
+def test_a_request_the_recording_was_not_made_for_is_refused_and_says_what_differs(recording, monkeypatch):
+    import app.forecast as forecast
+
+    monkeypatch.setattr(forecast, "FORECAST_DAYS", 7)
+
+    with pytest.raises(ForecastUnavailable) as refused:
+        forecast_for(httpx.AsyncClient(transport=recording.transport()), *CRISSY)
+
+    assert "recorded for a different request" in str(refused.value)
+    assert "forecast_days was '2', now '7'" in str(refused.value)
+
+
+def test_a_recording_that_kept_its_request_is_held_to_it(tmp_path):
+    from app.forecast import request_params
+
+    asked = asked_for(request_params(*CRISSY))
+    path = tmp_path / "week.json"
+    write(path, name="week", recorded_at="", note="", responses={key_for(*CRISSY): PAYLOAD},
+          requests={key_for(*CRISSY): {**asked, "forecast_days": "7"}})
+    recording = Recording(path)
+
+    assert json.loads(path.read_text())["requests"][key_for(*CRISSY)]["forecast_days"] == "7"
+    # Recorded for seven days, asked for two: the other way round is refused too.
+    with pytest.raises(ForecastUnavailable, match="forecast_days was '7', now '2'"):
+        forecast_for(httpx.AsyncClient(transport=recording.transport()), *CRISSY)
+
+    write(path, name="week", recorded_at="", note="", responses={key_for(*CRISSY): PAYLOAD},
+          requests={key_for(*CRISSY): asked})
+    assert forecast_for(httpx.AsyncClient(transport=Recording(path).transport()), *CRISSY).hourly
+
+
+def test_a_new_recording_keeps_what_each_response_was_asked_for():
+    from evals.agent.record_forecasts import requests_for
+
+    kept = requests_for(["37.8043,-122.4658", "37.7562,-122.5102"])
+
+    assert set(kept) == {"37.8043,-122.4658", "37.7562,-122.5102"}
+    assert kept["37.8043,-122.4658"] == LEGACY_REQUEST
+    assert "latitude" not in kept["37.8043,-122.4658"]
+
+
+# --- Geocodes ------------------------------------------------------------------
+
+SAUSALITO = {"results": [{"name": "Sausalito", "latitude": 37.85909, "longitude": -122.48525,
+                          "feature_code": "PPL", "admin1": "California"}]}
+
+
+@pytest.fixture
+def names(tmp_path):
+    path = tmp_path / "names.json"
+    path.write_text(json.dumps({"Sausalito": SAUSALITO, "Nowhere At All": {}}))
+    return path
+
+
+def geocode(recording, name):
+    from app.geocode import OpenMeteoGeocoder
+
+    geocoder = OpenMeteoGeocoder(TrafficLog(None), httpx.AsyncClient(transport=recording.transport()))
+    return asyncio.run(geocoder.geocode(name))
+
+
+def test_a_recorded_name_is_answered_as_open_meteo_answered_it(names):
+    recording = GeocodeRecording(names)
+
+    [found] = geocode(recording, "Sausalito")
+    [again] = geocode(recording, "  sausalito ")
+
+    assert (found.name, found.lat, found.lon, found.area) == ("Sausalito", 37.85909, -122.48525, "California")
+    assert again == found
+    assert recording.unrecorded == []
+
+
+def test_a_name_with_no_recording_is_an_unknown_place_not_an_error(names):
+    recording = GeocodeRecording(names)
+
+    assert geocode(recording, "Linda Mar") == ()
+    assert geocode(recording, "Linda Mar") == ()
+    # A name recorded as unknown is a fact that was pinned; this one was never asked.
+    assert geocode(recording, "Nowhere At All") == ()
+    assert recording.unrecorded == ["Linda Mar"]
+
+
+def test_geocoding_is_replayed_whenever_forecasts_are(monkeypatch, names, recording):
+    monkeypatch.delenv("FORECAST_REPLAY", raising=False)
+    monkeypatch.setenv("GEOCODE_REPLAY", str(names))
+    assert geocode_replay() is None
+
+    monkeypatch.setenv("FORECAST_REPLAY", str(recording.path))
+    assert "sausalito" in geocode_replay().responses
+
+    # With no geocode recording named, a replay knows no places. It still
+    # does not go and ask.
+    monkeypatch.delenv("GEOCODE_REPLAY")
+    assert geocode_replay().responses == {}
+    monkeypatch.setenv("FORECAST_REPLAY", "off")
+    assert geocode_replay() is None
+
+
+def test_a_replayed_tool_call_opens_no_connection(monkeypatch, names):
+    """Known spots, a geocoded name and an unknown one, with the network taken
+    away: a replayed run that reaches the internet is not a replayed run."""
+    import socket
+
+    import app.server as server
+
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a replayed call tried to reach the network: {args[:2]}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    monkeypatch.setenv("FORECAST_REPLAY", str(sorted(FIXTURES.glob("*.json"))[0]))
+    monkeypatch.setenv("GEOCODE_REPLAY", str(names))
+
+    response = asyncio.run(
+        server.get_wind_forecast(
+            spots=["Crissy Field", "Sausalito", "Linda Mar"],
+            near=server.NearHint(lat=37.8, lon=-122.45),
+        )
+    )
+
+    known, geocoded, unknown = response.forecasts
+    assert known.forecast is not None and known.forecast.hourly
+    assert geocoded.match_type == "geocoded" and (geocoded.lat, geocoded.lon) == (37.85909, -122.48525)
+    assert unknown.lat is None and "Couldn't resolve" in unknown.error
+
+
+def test_recording_geocodes_saves_each_response_as_it_came_and_merges(tmp_path):
+    from evals.agent.record_geocodes import record, save
+
+    asked = []
+
+    def handle(request):
+        asked.append(dict(request.url.params))
+        return httpx.Response(200, json=SAUSALITO if request.url.params["name"] == "Sausalito" else {"generationtime_ms": 0.1})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            return await record(["Sausalito", "Brickyard Cove"], client)
+
+    path = tmp_path / "geocode" / "names.json"
+    save(path, {"rio vista": {"results": []}})
+    save(path, asyncio.run(go()))
+
+    assert [each["name"] for each in asked] == ["Sausalito", "Brickyard Cove"]
+    assert asked[0]["count"] == "20"
+    saved = json.loads(path.read_text())
+    assert list(saved) == ["Brickyard Cove", "rio vista", "Sausalito"]
+    assert saved["Sausalito"] == SAUSALITO
+    assert geocode(GeocodeRecording(path), "Brickyard Cove") == ()
+
