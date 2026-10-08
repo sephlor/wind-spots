@@ -163,7 +163,10 @@ Locally: `python -m app.server`, then open http://localhost:9463/demo.
 you would ask a friend, and the page shows every tool call it made, with the
 exact arguments and the exact response, above the reply. `POST /chat/send`
 carries one message and returns the reply and those calls. Calls are logged with
-client name `wind-chat-web`.
+client name `wind-chat-web` and the conversation's id as the session id, and
+each tool result in the chat log names the traffic row its call wrote
+(`traffic_call_id`), so a conversation can be followed from what was said to
+what the tool did about it.
 
 The model is any OpenAI-compatible endpoint, named by `CHAT_MODEL` and
 `CHAT_BASE_URL` (`CHAT_API_KEY` when the host wants one). The default is a model

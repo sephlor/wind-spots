@@ -17,7 +17,13 @@ read by eye. Three kinds, each with a "type":
      "usage": {"input_tokens": 0, "output_tokens": 0},
      "duration_ms": 0, "attempts": 1, "waited_ms": 0}
     {"type": "tool_result", "call_id": "call_0", "name": "...",
-     "is_error": false, "result": {...}, "duration_ms": 0}
+     "is_error": false, "result": {...}, "duration_ms": 0,
+     "traffic_call_id": 12 | null}
+
+`traffic_call_id` is the id of the row this call wrote to the traffic log
+(get_wind_forecast_calls.id), which holds what the tool did to answer it: how
+each spot resolved and every outbound request. It is null when the traffic log
+was off, and absent from records written before it existed.
 """
 
 import json
@@ -80,7 +86,13 @@ class Trajectory:
         )
 
     def add_tool_result(
-        self, call_id: str, name: str, is_error: bool, result, duration_ms: int
+        self,
+        call_id: str,
+        name: str,
+        is_error: bool,
+        result,
+        duration_ms: int,
+        traffic_call_id: int | None = None,
     ) -> None:
         self.steps.append(
             {
@@ -90,6 +102,7 @@ class Trajectory:
                 "is_error": is_error,
                 "result": result,
                 "duration_ms": duration_ms,
+                "traffic_call_id": traffic_call_id,
             }
         )
 

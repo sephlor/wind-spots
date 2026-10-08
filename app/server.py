@@ -443,7 +443,7 @@ async def _chat_forecast(ctx=None, **arguments):
     )
 
 
-CHAT = ChatPage(_chat_forecast, _tool_specs)
+CHAT = ChatPage(_chat_forecast, _tool_specs, traffic=TRAFFIC_LOG)
 mcp.custom_route("/chat", methods=["GET"])(CHAT.page)
 mcp.custom_route("/chat/", methods=["GET"])(CHAT.page)
 mcp.custom_route("/chat/send", methods=["POST"])(CHAT.send)

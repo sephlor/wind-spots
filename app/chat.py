@@ -32,6 +32,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from evals.agent.openai_chat import OpenAIChatProvider
 from evals.agent.providers import ToolCall, ToolResult, ToolSpec
 from evals.agent.trajectory import StopReason, Trajectory
+from app.audit import TrafficLog, watch_calls
 from app.ratelimit import BudgetExhausted, DailyBudget
 
 PAGE = pathlib.Path(__file__).with_name("chat.html").read_text()
@@ -83,12 +84,13 @@ class ChatLogUnwritable(RuntimeError):
 
 class _ChatCaller:
     """Stands in for the MCP request context, so the traffic log can tell
-    calls made here from connector calls."""
+    calls made here from connector calls, and one conversation's from
+    another's: the conversation id goes where a connector's session id does."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_id: str) -> None:
         info = SimpleNamespace(name=CLIENT_NAME)
         self.session = SimpleNamespace(client_params=SimpleNamespace(client_info=info))
-        self.headers = None
+        self.headers = {"mcp-session-id": session_id}
 
 
 class Conversation:
@@ -121,12 +123,15 @@ class ChatPage:
         tools: Callable[[], Awaitable[list[ToolSpec]]],
         *,
         provider=None,
+        traffic: TrafficLog | None = None,
         log_path: str = CHAT_LOG,
         now: Callable[[], float] = time.time,
     ) -> None:
         self._forecast = forecast
         self._tools = tools
         self._tool_specs: list[ToolSpec] | None = None
+        # The log the tool writes to, so each recorded call can name its row.
+        self._traffic = traffic
         self._provider = provider or OpenAIChatProvider(MODEL, base_url=BASE_URL, api_key=API_KEY)
         self._log_path = log_path if log_path and log_path.lower() != "off" else None
         self.write_failures = 0
@@ -203,9 +208,14 @@ class ChatPage:
             results = []
             for call in turn.tool_calls:
                 started = time.monotonic()
-                is_error, payload = await self._run(call)
+                is_error, payload, traffic_call_id = await self._run(call, conversation.id)
                 record.add_tool_result(
-                    call.id, call.name, is_error, payload, int((time.monotonic() - started) * 1000)
+                    call.id,
+                    call.name,
+                    is_error,
+                    payload,
+                    int((time.monotonic() - started) * 1000),
+                    traffic_call_id,
                 )
                 calls.append({"name": call.name, "arguments": call.args, "response": payload})
                 results.append(ToolResult(call=call, is_error=is_error, payload=payload))
@@ -215,13 +225,15 @@ class ChatPage:
         record.duration_ms = int((time.monotonic() - started_at) * 1000)
         return "I got stuck looking that up. Try asking a different way.", calls, record
 
-    async def _run(self, call: ToolCall) -> tuple[bool, dict]:
-        """Run one tool call. A bad call comes back as an error the model can read."""
-        try:
-            response = await self._forecast(**call.args, ctx=_ChatCaller())
-        except Exception as exc:  # noqa: BLE001 -- the model asked for this; let it see what happened
-            return True, {"error": f"{type(exc).__name__}: {exc}"}
-        return False, to_jsonable_python(response)
+    async def _run(self, call: ToolCall, session_id: str) -> tuple[bool, dict, int | None]:
+        """Run one tool call, and say which traffic row it wrote, if it wrote
+        one. A bad call comes back as an error the model can read."""
+        with watch_calls(self._traffic, session_id=session_id) as watch:
+            try:
+                response = await self._forecast(**call.args, ctx=_ChatCaller(session_id))
+            except Exception as exc:  # noqa: BLE001 -- the model asked for this; let it see what happened
+                return True, {"error": f"{type(exc).__name__}: {exc}"}, watch.call_id
+        return False, to_jsonable_python(response), watch.call_id
 
     def _conversation(self, session_id: str | None) -> Conversation:
         """The conversation this message belongs to, or a new one."""

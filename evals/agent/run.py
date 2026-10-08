@@ -50,7 +50,7 @@ from evals.agent.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E4
 from evals.agent.show import summary, transcript  # noqa: E402
 from evals.agent.trajectory import StopReason  # noqa: E402
 from app.replay import Recording  # noqa: E402
-from app.server import mcp  # noqa: E402
+from app.server import TRAFFIC_LOG, mcp  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 TASKS = HERE / "tasks.jsonl"
@@ -215,6 +215,7 @@ async def main() -> None:
                             max_user_turns=args.user_turns,
                             sample=sample,
                             forecasts=forecasts,
+                            traffic=TRAFFIC_LOG,
                         )
                         sink.write(trajectory.to_json() + "\n")
                         sink.flush()

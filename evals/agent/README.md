@@ -238,7 +238,8 @@ Each task has one `category`, the behavior it exercises:
      "tool_calls": [{"id": "call_0", "name": "get_wind_forecast", "args": {"spots": ["Crissy Field"]}}],
      "usage": {"input_tokens": 2400, "output_tokens": 30}},
     {"type": "tool_result", "call_id": "call_0", "name": "get_wind_forecast",
-     "is_error": false, "result": {"forecasts": [...]}, "duration_ms": 310},
+     "is_error": false, "result": {"forecasts": [...]}, "duration_ms": 310,
+     "traffic_call_id": null},
     {"type": "model", "text": "Crissy is at 17 kn gusting 22 ...", "tool_calls": [], "usage": {...}}
   ],
   "final_answer": "Crissy is at 17 kn gusting 22 ...",
@@ -254,6 +255,12 @@ Each model step also carries `duration_ms`, `attempts` and `waited_ms`, and the
 run totals them in `waiting`. A run that took a minute may have spent it
 generating or asleep on a rate limit, and only this tells them apart — a slow
 run is not an agent failure.
+
+Each tool result carries `traffic_call_id`: the id of the row that call wrote
+to the server's traffic log, which records how each spot resolved and every
+outbound request the tool made. It is `null` when the traffic log is off, which
+it is for eval runs unless `TRAFFIC_LOG` is set, and absent from older records.
+The chat page fills it in for every call.
 
 ## Labelling
 

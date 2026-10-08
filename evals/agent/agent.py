@@ -29,6 +29,7 @@ from dataclasses import asdict
 
 from mcp.client import Client
 
+from app.audit import TrafficLog, watch_calls
 from evals.agent.providers import (
     Conversation,
     DailyQuotaSpent,
@@ -138,8 +139,13 @@ async def run_task(
     system_prompt: str = SYSTEM_PROMPT,
     sample: int = 1,
     forecasts: dict | None = None,
+    traffic: TrafficLog | None = None,
 ) -> Trajectory:
-    """Run one task to the end and return its trajectory. Never raises for a failed run."""
+    """Run one task to the end and return its trajectory. Never raises for a failed run.
+
+    `traffic` is the log the server behind `mcp_client` writes to. Given one
+    that is switched on, each tool result records the row its call wrote.
+    """
     trajectory = Trajectory(
         task_id=task["id"],
         task=task,
@@ -175,7 +181,7 @@ async def run_task(
             )
 
             if turn.tool_calls:
-                pending = ("tools", await _run_tools(turn.tool_calls, mcp_client, trajectory))
+                pending = ("tools", await _run_tools(turn.tool_calls, mcp_client, trajectory, traffic))
                 continue
 
             if not (turn.text or "").strip():
@@ -221,18 +227,21 @@ async def run_task(
 
 
 async def _run_tools(
-    calls: list[ToolCall], mcp_client: Client, trajectory: Trajectory
+    calls: list[ToolCall], mcp_client: Client, trajectory: Trajectory, traffic: TrafficLog | None = None
 ) -> list[ToolResult]:
     """Run each call over MCP and record it. A failing call becomes an error result, not a crash."""
     results = []
     for call in calls:
         started = time.monotonic()
-        try:
-            is_error, payload = tool_payload(await mcp_client.call_tool(call.name, call.args))
-        except Exception as exc:  # noqa: BLE001 -- the model should see the failure, like any client would
-            is_error, payload = True, {"error": f"{type(exc).__name__}: {exc}"}
+        # Calls are made one at a time, so the row written while this one is
+        # out is this one's.
+        with watch_calls(traffic) as watch:
+            try:
+                is_error, payload = tool_payload(await mcp_client.call_tool(call.name, call.args))
+            except Exception as exc:  # noqa: BLE001 -- the model should see the failure, like any client would
+                is_error, payload = True, {"error": f"{type(exc).__name__}: {exc}"}
         trajectory.add_tool_result(
-            call.id, call.name, is_error, payload, int((time.monotonic() - started) * 1000)
+            call.id, call.name, is_error, payload, int((time.monotonic() - started) * 1000), watch.call_id
         )
         results.append(ToolResult(call=call, is_error=is_error, payload=payload))
     return results

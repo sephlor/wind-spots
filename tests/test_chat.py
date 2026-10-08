@@ -320,3 +320,74 @@ def test_a_model_that_says_nothing_tells_the_visitor_so(tmp_path):
     [record] = [json.loads(line) for line in log.read_text().splitlines()]
     assert record["stop_reason"] == "no_answer"
     assert record["final_answer"] is None
+
+
+@pytest.fixture
+def traffic(tmp_path, monkeypatch):
+    """The server's own tool and traffic log, with the network taken out."""
+    import app.server as server
+    from app.forecast import CurrentConditions, Forecast
+    from app.gazetteer import Gazetteer, load_spots
+    from app.resolver import Resolver
+
+    async def forecast(client, lat, lon, hours, log):
+        return Forecast(
+            current=CurrentConditions(
+                time="2026-09-16T14:00", wind_speed_kt=18.0, wind_gusts_kt=24.0,
+                wind_direction_deg=270.0, wind_direction_compass="W", temperature_f=62.0,
+            ),
+            hourly=(),
+        )
+
+    monkeypatch.setattr(server, "RESOLVER", Resolver(Gazetteer(load_spots())))
+    monkeypatch.setattr(server, "fetch_forecast", forecast)
+    monkeypatch.setattr(server.TRAFFIC_LOG, "path", tmp_path / "traffic.db")
+    return server
+
+
+def test_a_tool_call_is_logged_under_its_conversation_and_the_record_names_the_row(tmp_path, traffic):
+    from conftest import rows
+
+    log = tmp_path / "chat.jsonl"
+    model = FakeModel(
+        [wants(spots=["Crissy Field"]), says("18 knots."), wants(spots=["Crissy Field"]), says("Still 18.")],
+        [wants(spots=["Crissy Field"]), says("18 knots.")],
+    )
+    http, _ = client(model, tool=traffic._chat_forecast, traffic=traffic.TRAFFIC_LOG, log_path=str(log))
+
+    first = send(http, "is crissy on?").json()["session"]
+    send(http, "and now?", session=first)
+    second = send(http, "is crissy on?").json()["session"]
+
+    calls = rows(tmp_path / "traffic.db", "SELECT id, client_name, session_id FROM get_wind_forecast_calls ORDER BY id")
+    assert [(call["client_name"], call["session_id"]) for call in calls] == [
+        ("wind-chat-web", first), ("wind-chat-web", first), ("wind-chat-web", second),
+    ]
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    linked = [step["traffic_call_id"] for record in records for step in record["steps"] if step["type"] == "tool_result"]
+    assert linked == [call["id"] for call in calls]
+
+
+def test_a_call_the_tool_never_saw_names_no_row(tmp_path, traffic):
+    log = tmp_path / "chat.jsonl"
+    model = FakeModel([wants(spots="Crissy Field"), says("Sorry.")])
+    http, _ = client(model, tool=traffic._chat_forecast, traffic=traffic.TRAFFIC_LOG, log_path=str(log))
+
+    send(http, "is crissy on?")
+
+    [record] = [json.loads(line) for line in log.read_text().splitlines()]
+    [result] = [step for step in record["steps"] if step["type"] == "tool_result"]
+    assert result["is_error"] and result["traffic_call_id"] is None
+    assert not (tmp_path / "traffic.db").exists()
+
+
+def test_with_the_traffic_log_off_the_record_says_so_with_a_null(tmp_path):
+    log = tmp_path / "chat.jsonl"
+    http, _ = client(FakeModel([wants(spots=["Crissy Field"]), says("11 knots.")]), log_path=str(log))
+
+    send(http, "is crissy on?")
+
+    [record] = [json.loads(line) for line in log.read_text().splitlines()]
+    [result] = [step for step in record["steps"] if step["type"] == "tool_result"]
+    assert "traffic_call_id" in result and result["traffic_call_id"] is None
+
