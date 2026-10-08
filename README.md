@@ -339,15 +339,17 @@ sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots ord
 The viewer's Chat tab reads `latest/` (see
 [evals/agent/README.md](evals/agent/README.md)). It shows each conversation as
 one chat, opens any tool call onto the traffic rows it wrote, and has a form
-under each exchange to label it. Those labels stay in this folder, beside the
-snapshots and never in the repo:
+under each exchange to label it and a button to make it into an eval task.
+What that writes stays in this folder, beside the snapshots and never in the
+repo:
 
 ```
 ~/wind-data/chat-labels.jsonl    # labels given to chat exchanges
+~/wind-data/promotions.jsonl     # which exchange became which eval task
 ```
 
-The file is not on the server, so a pull never touches it, and nothing else
-backs it up.
+Neither is on the server, so a pull never touches them, and nothing else backs
+them up.
 
 [Datasette](https://datasette.io) is stock and listens on localhost only. Every
 table and view above appears in it, and the `call_id` columns link a call to

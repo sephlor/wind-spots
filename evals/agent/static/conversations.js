@@ -96,7 +96,7 @@ function renderConversationTotals() {
 }
 
 // One exchange inside a conversation: the message, what the model did, and how it ended.
-function renderExchange(r) {
+function renderExchange(r, c) {
   const cost = `${r.usage.input_tokens} in / ${r.usage.output_tokens} out · ${seconds(r.duration_ms ?? 0)}`;
   return el("section", { class: "exchange", id: "exchange-" + r.trajectory_id },
     el("div", { class: "exchange-head" },
@@ -104,7 +104,8 @@ function renderExchange(r) {
       el("span", { class: "faint" }, r.started_at ? when(r.started_at, DAY_TIME) : ""),
       el("span", { class: "stop " + r.stop_reason }, r.stop_reason ?? "-"),
       el("span", { class: "faint" }, cost),
-      el("span", { class: "faint" }, r.trajectory_id)),
+      el("span", { class: "faint" }, r.trajectory_id),
+      promotionControl(r, c)),
     labelsOf(r).map(renderLabel),
     renderLabelForm(r, $("file").value),
     renderFindings(r),
@@ -126,5 +127,5 @@ function renderConversation(c) {
     el("h2", {}, "Conversation " + c.id),
     el("dl", {}, facts.map(([key, value]) => [el("dt", {}, key), el("dd", {}, value)])),
     el("details", {}, el("summary", { class: "small" }, "system prompt"), el("pre", {}, first.system_prompt)),
-    c.exchanges.map(renderExchange));
+    c.exchanges.map((r) => renderExchange(r, c)));
 }

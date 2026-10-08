@@ -249,6 +249,94 @@ def test_a_run_is_served_with_what_was_looked_for_in_it_and_what_was_found(http,
     assert json.loads(path.read_text()) == record
 
 
+# --- Tasks -------------------------------------------------------------------
+
+TASK = {"id": "crissy-now", "prompt": "Is Crissy on?", "notes": "One call."}
+
+
+@pytest.fixture
+def task_file(folders):
+    path = folders / "tasks.jsonl"
+    path.write_text(json.dumps(TASK) + "\n")
+    return path
+
+
+def test_the_task_set_is_listed_with_the_kind_of_question_each_task_is(http, task_file):
+    body = http.get("/api/tasks").json()
+
+    assert body["tasks"] == [{**TASK, "user_context": "", "kind": "no forecast needed"}]
+    assert "categories" not in body
+    assert body["promotions"] is None
+
+
+def test_a_task_is_added_and_then_edited(http, task_file):
+    added = http.post("/api/tasks", json={"task": {"id": "ob-now", "prompt": "OB?", "notes": "Slang."}})
+    edited = http.put("/api/tasks/ob-now", json={"task": {"id": "ob-now", "prompt": "Is OB working?", "notes": "Slang."}})
+
+    assert (added.status_code, edited.status_code) == (201, 200)
+    assert added.json()["promotion"] is None
+    assert [task["prompt"] for task in http.get("/api/tasks").json()["tasks"]] == ["Is Crissy on?", "Is OB working?"]
+    assert task_file.read_text().splitlines()[0] == json.dumps(TASK)
+
+
+@pytest.mark.parametrize(
+    "method, address, body, problem",
+    [
+        ("post", "/api/tasks", {"task": TASK}, "already a task called"),
+        ("post", "/api/tasks", {"task": {**TASK, "id": "x", "category": "exact"}}, "unknown field category"),
+        ("post", "/api/tasks", {"task": {**TASK, "id": "x", "session": "abc"}}, "unknown field session"),
+        ("post", "/api/tasks", {"prompt": "no task"}, "unknown field prompt"),
+        ("post", "/api/tasks", {"task": {**TASK, "id": "x"}, "from": {"source": "chat", "run": "chat.jsonl", "trajectory_id": "ghost"}}, "no trajectory ghost"),
+        ("put", "/api/tasks/crissy-now", {"task": {**TASK, "id": "renamed"}}, "id cannot be changed"),
+        ("put", "/api/tasks/ghost", {"task": {**TASK, "id": "ghost"}}, "no task called"),
+    ],
+)
+def test_a_task_that_breaks_the_rules_is_a_400_and_nothing_is_written(http, folders, task_file, method, address, body, problem):
+    before = task_file.read_text()
+
+    reply = getattr(http, method)(address, json=body)
+
+    assert reply.status_code == 400 and problem in reply.json()["error"]
+    assert task_file.read_text() == before
+    assert not (folders / "data" / "promotions.jsonl").exists()
+
+
+def test_tasks_too_are_only_changed_by_json(http, task_file):
+    reply = http.post("/api/tasks", data={"id": "x"})
+
+    assert reply.status_code == 415
+
+
+def test_a_chat_exchange_becomes_a_task_with_no_trace_of_the_conversation(http, folders, task_file):
+    exchange = {"trajectory_id": "tr4j3ct0ry", "task_id": "s3ss10n", "task": {"source": "chat", "session": "s3ss10n", "message": 1},
+                "steps": [{"type": "user", "text": "hows chrissy looking"}]}
+    (folders / "data" / "latest" / "chat.jsonl").write_text(json.dumps(exchange) + "\n")
+
+    reply = http.post("/api/tasks", json={
+        "task": {"id": "crissy-misspelt", "prompt": "How's Chrissy looking?", "notes": "A misspelling."},
+        "from": {"source": "chat", "run": "chat.jsonl", "trajectory_id": "tr4j3ct0ry"},
+    })
+
+    assert reply.status_code == 201
+    saved = task_file.read_text()
+    assert json.loads(saved.splitlines()[-1]) == {
+        "id": "crissy-misspelt", "prompt": "How's Chrissy looking?", "notes": "A misspelling."}
+    assert "tr4j3ct0ry" not in saved and "s3ss10n" not in saved and "chat" not in saved
+    # Where it came from is kept with the private data.
+    [promotion] = [json.loads(line) for line in (folders / "data" / "promotions.jsonl").read_text().splitlines()]
+    assert (promotion["trajectory_id"], promotion["task_id"]) == ("tr4j3ct0ry", "crissy-misspelt")
+    assert sorted(promotion) == ["promoted_at", "task_id", "trajectory_id"]
+    assert http.get("/api/tasks").json()["promotions"] == [promotion]
+
+
+def test_a_task_file_with_problems_is_reported_not_served_half_read(http, task_file):
+    task_file.write_text(json.dumps(TASK) + "\n{not json\n")
+
+    reply = http.get("/api/tasks")
+
+    assert reply.status_code == 500 and "line 2" in reply.json()["error"]
+
+
 @pytest.mark.parametrize("host", ["evil.example", "127.0.0.1.evil.example", "192.168.1.20"])
 def test_a_request_addressed_to_any_other_host_is_refused(store, host):
     """What stops another site from reading runs through a name it points here."""

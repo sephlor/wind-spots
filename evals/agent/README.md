@@ -165,7 +165,7 @@ it answers only requests addressed to localhost.
 | `labels.py` | the one list of failure modes, the verdicts, and how a judgement is stored |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
 | `store.py` | everything kept on disk, read and written in one place: runs, labels, tasks, and the pulled chat log and traffic log |
-| `viewer.py`, `static/` | a local web page over the store: read runs and chat conversations, label them, and open a tool call onto its traffic rows |
+| `viewer.py`, `static/` | a local web page over the store: read runs and chat conversations, label them, open a tool call onto its traffic rows, and edit the task set |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's
@@ -337,6 +337,25 @@ a failure the person gave it too. Of the 12 judged bad, something is found in
 it was not. What is missed is mostly `no_tool` given to a run that did call
 the tool and then answered from what it expected, which nothing here can
 see. `tests/test_grade.py` holds the grader to those figures.
+
+### Adding and editing tasks
+
+The viewer's **Tasks** tab lists `tasks.jsonl` and has a form to add a task or
+edit one, `expect` included. A task is checked by the same rules `tasks.py` reads the file with,
+and what is wrong is said in the form. The file is replaced in one step with
+every other line exactly as it was and in the same order, so the diff is the
+one line. A task's id cannot be changed, since labels and saved runs name a
+task by it.
+
+A task can start from something a person asked. **Make a task** on a chat
+exchange opens the form filled in from the conversation: the first message as
+the prompt, and what the person added afterwards offered as `user_context`,
+both to be reworded. Saving writes the task alone to `tasks.jsonl`, with nothing
+in it that points at the conversation. That it began as one is appended to
+`promotions.jsonl` in the snapshot folder, outside the repo, as
+`{trajectory_id, task_id, promoted_at}`. The exchange then shows which task it
+became, and the task shows where it came from only on a machine that has that
+file.
 
 ## Trajectory format
 

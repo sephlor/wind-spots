@@ -13,6 +13,20 @@
   <select id="file" aria-label="Run file"></select>
 </header>
 
+<section id="tasks-view" hidden>
+  <p id="tasks-about" class="small"></p>
+  <div class="tasks-layout">
+    <div class="table">
+      <table>
+        <thead><tr id="tasks-head"></tr></thead>
+        <tbody id="tasks-rows"></tbody>
+      </table>
+    </div>
+    <section id="task-form"></section>
+  </div>
+</section>
+
+<div id="runs-view">
 <p id="about" class="small"></p>
 <p id="totals" class="small"></p>
 <div id="labelling"></div>
@@ -40,6 +54,7 @@
        title="Drag to resize; double-click to reset" aria-label="resize the table and the comparison"></div>
   <section id="detail"></section>
 </main>
+</div>
 
 <script src="static/core.js"></script>
 <script src="static/runs.js"></script>
@@ -48,6 +63,7 @@
 <script src="static/labels.js"></script>
 <script src="static/failures.js"></script>
 <script src="static/traffic.js"></script>
+<script src="static/tasks.js"></script>
 <script src="static/main.js"></script>
 </body>
 </html>

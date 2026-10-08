@@ -133,6 +133,22 @@ details.traffic > summary { font-size: 12px; font-weight: 700; letter-spacing: .
 .traffic-body th, .traffic-body td { padding: .15rem .7rem .15rem 0; border-bottom: 1px solid var(--line); cursor: default; position: static; background: none; }
 .traffic-body h3 { font-size: 12px; margin: .5rem 0 .1rem; letter-spacing: .04em; opacity: .7; }
 .traffic-body .bad { color: var(--bad); }
+[hidden] { display: none !important; }
+.tasks-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 34rem); gap: 1rem; align-items: start; }
+@media (max-width: 60rem) { .tasks-layout { grid-template-columns: minmax(0, 1fr); } }
+#tasks-rows td.prompt { white-space: normal; min-width: 16rem; }
+#tasks-about button, .exchange-head button { padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 6px; background: none; }
+#tasks-about button { margin-left: .6rem; }
+form.task-form { padding: .6rem .75rem; border: 1px solid var(--line); border-radius: 6px; font-size: 14px; }
+form.task-form h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+form.task-form label { display: block; margin: .5rem 0 .15rem; font-size: 12px; font-weight: 700; letter-spacing: .04em; opacity: .7; }
+form.task-form input, form.task-form select, form.task-form textarea { width: 100%; font: inherit; padding: .3rem .4rem; }
+form.task-form textarea { min-height: 4.2rem; }
+form.task-form .hint { margin: .15rem 0 0; font-size: .85rem; opacity: .75; }
+form.task-form .origin { margin: 0 0 .5rem; padding: .4rem .6rem; border-left: 4px solid var(--warn); background: var(--muted); border-radius: 4px; }
+form.task-form .save { margin-top: .7rem; width: auto; padding: .25rem .8rem; border: 1px solid transparent; border-radius: 6px; background: var(--left); color: #fff; }
+form.task-form .problem { color: var(--bad); margin-left: .6rem; white-space: pre-wrap; }
+.became { color: var(--ok); font-weight: 600; }
 .findings { margin: .5rem 0 1rem; padding: .5rem .75rem; border-radius: 6px; border: 1px solid var(--line); font-size: 14px; }
 .findings .who { font-size: 12px; font-weight: 700; letter-spacing: .04em; opacity: .7; margin-bottom: .15rem; }
 .findings .finding { margin-top: .15rem; }

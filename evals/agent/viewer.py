@@ -23,6 +23,12 @@ it: how each spot resolved, and every outbound request the tool made. The row
 is the one the exchange recorded, or for older exchanges a best guess, marked
 as one.
 
+The task set is listed, added to and edited here too, by the rules that read
+it. A chat exchange can be made into a task: the form opens filled in from
+the conversation, to be reworded, and what is saved to the repo is the task
+alone. That it came from a conversation is noted in promotions.jsonl, in the
+private data folder.
+
 A run or a chat exchange is labelled where it is read: a verdict, the
 failure modes that apply, a note. Labels are appended to the source's own file,
 so chat labels stay with the private data and never reach labels.jsonl.
@@ -40,6 +46,9 @@ and everything it shows comes from the routes under /api/:
     POST /api/<source>/labels           label one trajectory
     GET  /api/<source>/traffic          the traffic log's rows for one tool call:
                                         ?run=<file>&trajectory_id=<id>&step=<index of the tool result>
+    GET  /api/tasks                     the task set, and which tasks began as chat exchanges
+    POST /api/tasks                     add a task: {"task": {...}}, with "from" naming a chat exchange if it began as one
+    PUT  /api/tasks/<id>                replace a task: {"task": {...}}
 """
 
 import argparse
@@ -61,7 +70,7 @@ from starlette.staticfiles import StaticFiles
 from evals.agent import labels as labeling
 from evals.agent import tasks as tasking
 from evals.agent.grade import grade, kind
-from evals.agent.store import Rejected, Source, Store, open_store, read_tasks
+from evals.agent.store import Rejected, Source, Store, add_promotion, open_store, read_promotions, read_tasks, save_task
 
 STATIC = pathlib.Path(__file__).with_name("static")
 
@@ -204,6 +213,53 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
             raise Rejected(f"no trajectory {asked.get('trajectory_id')} in {asked.get('run')}")
         return JSONResponse(source.traffic_for(record, step))
 
+    async def tasks(request: Request) -> Response:
+        try:
+            listed = read_tasks(store.tasks) if store.tasks.exists() else []
+        except tasking.BadTasks as exc:
+            return JSONResponse({"error": f"The task file has problems and was not read.\n{exc}"}, status_code=500)
+        return JSONResponse(
+            {
+                "tasks": [{**task, "kind": kind(task.get("expect"))} for task in listed],
+                # None when the private record is not on this machine, which is
+                # different from there being nothing in it.
+                "promotions": read_promotions(store.promotions),
+                "path": str(store.tasks),
+            }
+        )
+
+    def task_in(body: dict) -> dict:
+        if unknown := body.keys() - {"task", "from"}:
+            raise Rejected(f"unknown field {', '.join(sorted(unknown))}")
+        if not isinstance(body.get("task"), dict):
+            raise Rejected("missing task")
+        return body["task"]
+
+    async def add_task(request: Request) -> Response:
+        body = await json_body(request)
+        fields = task_in(body)
+        origin = body.get("from")
+        if origin is not None:
+            # Checked before anything is written, so a task is never saved
+            # with its origin left unrecorded.
+            if not isinstance(origin, dict) or origin.keys() != {"source", "run", "trajectory_id"}:
+                raise Rejected("from must name a source, a run and a trajectory_id")
+            source = store.source(str(origin["source"]))
+            if source is None or source.find(str(origin["run"]), str(origin["trajectory_id"])) is None:
+                raise Rejected(f"no trajectory {origin['trajectory_id']} in {origin['source']}/{origin['run']}")
+        task = save_task(fields, path=store.tasks)
+        promotion = None
+        if origin is not None:
+            promotion = add_promotion(store.promotions, trajectory_id=str(origin["trajectory_id"]), task_id=task["id"])
+        return JSONResponse({"task": task, "promotion": promotion}, status_code=201)
+
+    async def replace_task(request: Request) -> Response:
+        body = await json_body(request)
+        if "from" in body:
+            raise Rejected("an existing task cannot be given an origin")
+        task = save_task(task_in(body), replacing=request.path_params["id"], path=store.tasks)
+        return JSONResponse({"task": task})
+
     async def not_json(request: Request, exc: Exception) -> Response:
         return JSONResponse({"error": "Send application/json."}, status_code=415)
 
@@ -217,6 +273,9 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
         routes=[
             Route("/", page),
             Route("/api/sources", sources),
+            Route("/api/tasks", tasks, methods=["GET"]),
+            Route("/api/tasks", add_task, methods=["POST"]),
+            Route("/api/tasks/{id}", replace_task, methods=["PUT"]),
             Route("/api/{source}/runs", runs),
             Route("/api/{source}/runs/{name}", run),
             Route("/api/{source}/labels", labels, methods=["GET"]),

@@ -116,12 +116,18 @@ async function openFile(name) {
 const asked = new URLSearchParams(location.hash.slice(1));
 
 function renderSources() {
-  $("sources").replaceChildren(...sources.map((each) => {
-    const button = el("button", { "aria-pressed": String(each.name === source),
+  const tabs = sources.map((each) => {
+    const button = el("button", { "aria-pressed": String(!showingTasks && each.name === source),
       title: each.folders.join(", ") }, SOURCE_NAME[each.name] ?? each.name);
     button.onclick = () => openSource(each.name).catch(failed);
     return button;
-  }));
+  });
+  const tasks = el("button", { "aria-pressed": String(showingTasks), title: "the eval task set" }, "Tasks");
+  tasks.onclick = () => openTasks().catch(failed);
+  $("sources").replaceChildren(...tabs, tasks);
+  $("tasks-view").hidden = !showingTasks;
+  $("runs-view").hidden = showingTasks;
+  $("file").hidden = showingTasks;
 }
 
 const failed = (error) => { $("totals").textContent = "Couldn't load runs: " + error.message; };
@@ -142,6 +148,7 @@ function nothingToShow(message) {
 
 // Switch to one of the store's sources: its run files, and its own labels.
 async function openSource(name, restore = null) {
+  showingTasks = false;
   source = name;
   reading = null;
   conversation = null;
@@ -158,6 +165,7 @@ async function openSource(name, restore = null) {
   labelInfo = await getJSON(api("labels")).catch(() => ({ labels: [], verdicts: {}, categories: {}, tally: null }));
   labelsFor = {};
   for (const label of labelInfo.labels) (labelsFor[label.trajectory_id] ??= []).push(label);
+  await loadTasks().catch(() => {});
 
   if (!files.length) return nothingToShow("No run files yet.");
   $("file").replaceChildren(...files.map((f) => {
@@ -185,6 +193,7 @@ async function openSource(name, restore = null) {
 
 async function start() {
   sources = await getJSON("api/sources");
+  if (asked.get("view") === "tasks") return openTasks();
   const wanted = sources.some((each) => each.name === asked.get("source")) ? asked.get("source") : "eval";
   await openSource(wanted, asked);
 }
