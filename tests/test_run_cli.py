@@ -63,3 +63,16 @@ def test_with_nothing_recorded_a_run_stops_and_says_how_to_record_one(fixtures):
 
 def test_the_shipped_fixtures_directory_is_where_recordings_are_looked_for():
     assert run.FIXTURES == pathlib.Path(run.HERE) / "fixtures"
+
+
+def test_tasks_are_chosen_by_id_and_kept_in_file_order(tmp_path):
+    import json
+
+    path = tmp_path / "tasks.jsonl"
+    path.write_text("".join(json.dumps({"id": name, "prompt": "p", "notes": "n"}) + "\n" for name in ("a", "b", "c")))
+
+    assert [task.id for task in run.select(path, None)] == ["a", "b", "c"]
+    assert [task.id for task in run.select(path, ["c", "a"])] == ["a", "c"]
+    with pytest.raises(SystemExit, match="No task in .* is called nope"):
+        run.select(path, ["a", "nope"])
+

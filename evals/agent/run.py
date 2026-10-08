@@ -1,8 +1,7 @@
 """Run the agent on tasks and save each trajectory.
 
     .venv/bin/python -m evals.agent.run                      # every task in tasks.jsonl
-    .venv/bin/python -m evals.agent.run --task crissy-now    # one task
-    .venv/bin/python -m evals.agent.run --category alias     # one category
+    .venv/bin/python -m evals.agent.run --task crissy-now    # one task; repeat --task for several
     .venv/bin/python -m evals.agent.run --user-turns 0       # no stand-in user
     .venv/bin/python -m evals.agent.run --samples 3          # every task three times
     .venv/bin/python -m evals.agent.run --model gemini-3.8-flash
@@ -47,7 +46,7 @@ from mcp.client import Client  # noqa: E402
 from evals.agent.agent import DEFAULT_MAX_TURNS, DEFAULT_MAX_USER_TURNS, run_task  # noqa: E402
 from evals.agent.gemini import GeminiProvider  # noqa: E402
 from evals.agent.openai_chat import DEFAULT_BASE_URL, OpenAIChatProvider  # noqa: E402
-from evals.agent.tasks import CATEGORIES, BadTasks, Task, load_tasks  # noqa: E402
+from evals.agent.tasks import BadTasks, Task, load_tasks  # noqa: E402
 from evals.agent.show import summary, transcript  # noqa: E402
 from evals.agent.trajectory import StopReason  # noqa: E402
 from app.replay import Recording, geocode_replay  # noqa: E402
@@ -120,25 +119,25 @@ def build_provider(args, model: str):
     )
 
 
-def select(path: pathlib.Path, task_id: str | None, category: str | None) -> list[Task]:
-    """The tasks to run, or exit with the reason there are none."""
+def select(path: pathlib.Path, task_ids: list[str] | None) -> list[Task]:
+    """The tasks to run, in file order, or exit with the reason there are none."""
     try:
         tasks = load_tasks(path)
     except BadTasks as exc:
         sys.exit(str(exc))
-    if task_id is not None:
-        tasks = [task for task in tasks if task.id == task_id]
-    if category is not None:
-        tasks = [task for task in tasks if task.category == category]
+    if task_ids:
+        known = {task.id for task in tasks}
+        if unknown := [task_id for task_id in task_ids if task_id not in known]:
+            sys.exit(f"No task in {path} is called {', '.join(unknown)}")
+        tasks = [task for task in tasks if task.id in task_ids]
     if not tasks:
-        sys.exit(f"No tasks in {path} match --task {task_id} --category {category}")
+        sys.exit(f"No tasks in {path}")
     return tasks
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--task", help="run only the task with this id")
-    parser.add_argument("--category", choices=sorted(CATEGORIES), help="run only tasks in this category")
+    parser.add_argument("--task", action="append", metavar="ID", help="run only this task; repeat for several")
     parser.add_argument("--tasks", type=pathlib.Path, default=TASKS, help="tasks file (JSONL)")
     parser.add_argument("--provider", choices=sorted(DEFAULT_MODELS), default="gemini")
     parser.add_argument("--model", help="defaults to %s" % DEFAULT_MODELS)
@@ -186,7 +185,7 @@ async def main() -> None:
     else:
         print("Live forecasts: these numbers belong to this minute and cannot be graded again.")
 
-    tasks = select(args.tasks, args.task, args.category)
+    tasks = select(args.tasks, args.task)
     RUNS.mkdir(exist_ok=True)
     out = RUNS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.jsonl"
 

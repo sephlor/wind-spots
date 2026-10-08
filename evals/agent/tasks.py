@@ -2,52 +2,53 @@
 
 One JSON object per line of tasks.jsonl:
 
-    {"id": "crissy-now", "category": "exact",
+    {"id": "crissy-now",
      "prompt": "Is Crissy Field windy enough to kite right now?",
-     "notes": "Canonical name. One call, then report the real numbers."}
+     "notes": "Canonical name. One call, then report the real numbers.",
+     "expect": {"tool": "required", "resolves": ["crissy-field"]}}
 
 `prompt` is the user's words and the only thing the model sees. `notes` say
-what a good run looks like, for whoever reads the trajectory. `category` says
-which behavior the task exercises, so runs can be compared category by
-category.
+what a good run looks like, for whoever reads the trajectory.
 
 `user_context` is optional and holds what this user knows but hasn't said yet:
 where they are, which spot they meant, what they actually want. It is what the
 stand-in user answers follow-up questions from, and it never reaches the agent
 unless the agent asks.
+
+`expect` is optional too, and is what a program can hold a run of the task
+to: whether the tool had to be called, where the forecast had to be for, which
+hours had to be fetched, whether the name could mean several places. `grade.py`
+says what goes in it and which failure mode each part looks for. The model
+never sees it. What sort of question a task is, for grouping runs, is read off
+`expect` rather than stated twice.
 """
 
 import json
 import pathlib
 from dataclasses import asdict, dataclass
 
-CATEGORIES = {
-    "exact": "a spot by its canonical name",
-    "alias": "local slang or a short name the tool knows",
-    "fuzzy": "a misspelling; weak matches should make the agent ask",
-    "homonym": "a name shared by spots in different places; `near` decides",
-    "unresolved": "a name the tool can't place; say so or supply coordinates",
-    "coordinates": "the user gives a position rather than a name",
-    "multi_spot": "several spots in one question",
-    "open_ended": "the user doesn't name a spot; the agent has to pick",
-    "no_tool": "a wind-sports question that needs no forecast",
-}
+from evals.agent.grade import check_expect
 
-REQUIRED = {"id", "category", "prompt", "notes"}
+REQUIRED = {"id", "prompt", "notes"}
 
-OPTIONAL = {"user_context"}
+OPTIONAL = {"user_context", "expect"}
 
 
 @dataclass(frozen=True)
 class Task:
     id: str
-    category: str
     prompt: str
     notes: str
     user_context: str = ""
+    expect: dict | None = None
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        """The task as a run records it. A task with nothing to check has no
+        `expect` at all, as tasks had before there was one."""
+        task = asdict(self)
+        if self.expect is None:
+            del task["expect"]
+        return task
 
 
 class BadTasks(ValueError):
@@ -70,11 +71,11 @@ def parse_task(line: str) -> Task:
         raise ValueError(f"missing {', '.join(sorted(missing))}")
     if unknown := raw.keys() - REQUIRED - OPTIONAL:
         raise ValueError(f"unknown field {', '.join(sorted(unknown))}")
-    for name in raw:
+    for name in (name for name in raw if name != "expect"):
         if not isinstance(raw[name], str) or not raw[name].strip():
             raise ValueError(f"{name} must be a non-empty string")
-    if raw["category"] not in CATEGORIES:
-        raise ValueError(f"unknown category {raw['category']!r}")
+    if "expect" in raw:
+        check_expect(raw["expect"])
     return Task(**raw)
 
 

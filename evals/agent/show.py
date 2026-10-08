@@ -26,10 +26,9 @@ def read_runs(path: pathlib.Path) -> list[dict]:
 
 def transcript(record: dict, full: bool = False) -> str:
     """One trajectory as lines of text, in the order things happened."""
-    category = record["task"].get("category", "-")
     sample = f"  #{record['sample']}" if record.get("sample", 1) > 1 else ""
     replayed = f"  replay:{record['forecasts']['name']}" if record.get("forecasts") else ""
-    lines = [f"=== {record['task_id']}{sample}  [{category}]  ({record['model']}){replayed}"]
+    lines = [f"=== {record['task_id']}{sample}  ({record['model']}){replayed}"]
     for step in record["steps"]:
         if step["type"] == "user":
             # A star marks a reply from the stand-in user rather than the task's prompt.
@@ -74,7 +73,7 @@ def short_recording(record: dict) -> str:
 
 def summary(records: list[dict]) -> str:
     """One row per trajectory, then totals: how each run ended and what it cost."""
-    header = ("task", "sample", "weather", "category", "stop", "calls", "in", "out", "sec")
+    header = ("task", "sample", "weather", "stop", "calls", "in", "out", "sec")
     rows = []
     for record in records:
         calls = sum(len(step["tool_calls"]) for step in record["steps"] if step["type"] == "model")
@@ -83,7 +82,6 @@ def summary(records: list[dict]) -> str:
                 record["task_id"],
                 str(record.get("sample", 1)),
                 short_recording(record),
-                record["task"].get("category", "-"),
                 record["stop_reason"] or "-",
                 str(calls),
                 str(record["usage"]["input_tokens"]),

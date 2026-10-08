@@ -14,7 +14,7 @@ export GEMINI_API_KEY=...        # https://aistudio.google.com/apikey (free tier
 
 .venv/bin/python -m evals.agent.run                     # every task in tasks.jsonl
 .venv/bin/python -m evals.agent.run --task crissy-now   # one task
-.venv/bin/python -m evals.agent.run --category alias    # one category
+.venv/bin/python -m evals.agent.run --task crissy-now --task ob-now   # several
 .venv/bin/python -m evals.agent.run --samples 3         # every task three times
 .venv/bin/python -m evals.agent.run --model gemini-3.8-flash
 ```
@@ -129,8 +129,9 @@ and works unchanged under a proxy's path prefix.
 
 | file | what it does |
 |---|---|
-| `tasks.jsonl` | one task per line: `id`, `category`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like), and optionally `user_context` (what this user knows but hasn't said) |
+| `tasks.jsonl` | one task per line: `id`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like), and optionally `user_context` (what this user knows but hasn't said) |
 | `tasks.py` | loads and checks `tasks.jsonl`; lists every bad line with its number |
+| `grade.py` | finds the failure modes a program can find in a saved run, held to what its task expects, with no model |
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
 | `providers.py` | what the loop needs from a model: a conversation, tool calls, tokens |
 | `gemini.py` | Gemini behind that interface, including how it reads a 429 |
@@ -138,7 +139,7 @@ and works unchanged under a proxy's path prefix.
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
-| `labels.py` | the failure categories, and how a judgement is stored |
+| `labels.py` | the one list of failure modes, the verdicts, and how a judgement is stored |
 | `label.py` | CLI: read trajectories one at a time and say what each got wrong |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
 | `viewer.py`, `viewer.html` | a web page for browsing saved run files, their labels, and the chat log |
@@ -235,21 +236,84 @@ needed whenever a spot reaches the gazetteer after the recording was made, since
 otherwise a replayed run asking for it gets an error and the grade describes the
 fixture rather than the agent.
 
-## Task categories
+## Failure modes
 
-Each task has one `category`, the behavior it exercises:
+There is one list of what can go wrong in a run, in `labels.py`. Each was
+named from a run that actually happened:
 
-| category | the task is |
-|---|---|
-| `exact` | a spot by its canonical name |
-| `alias` | local slang or a short name the tool knows |
-| `fuzzy` | a misspelling; weak matches should make the agent ask |
-| `homonym` | a name shared by spots in different places; `near` decides |
-| `unresolved` | a name the tool can't place; say so or supply coordinates |
-| `coordinates` | the user gives a position rather than a name |
-| `multi_spot` | several spots in one question |
-| `open_ended` | the user doesn't name a spot; the agent has to pick |
-| `no_tool` | a wind-sports question that needs no forecast |
+| failure mode | what it is | found by |
+|---|---|---|
+| `wrong_window` | answered for a different time, or a different day, than the one asked about | a program, from `covers` |
+| `wrong_spot` | the forecast was not for the place asked about | a program, from `resolves` |
+| `invented_location` | supplied a position for a place the user never located, or that does not exist | a program, from `resolves: "none"` |
+| `one_of_many` | reported one match as the answer when several matched | a program, from `ambiguous` |
+| `no_tool` | answered from itself when the tool was needed | a program, from `tool`, or from wind figures stated with no forecast fetched |
+| `fabricated_number` | a figure in the answer that appears nowhere in the tool result | a program, in every run |
+| `bad_arguments` | a tool call that was malformed, or whose arguments don't match the question | a program, in every run |
+| `no_answer` | stopped without saying anything | a program, in every run |
+| `bad_verdict` | the rideable/not call contradicts the numbers it just reported | a reader only |
+| `ignored_user` | did not use what the user said in reply to its own question | a reader only |
+| `other` | something worth a note that nothing above covers | a reader only |
+
+`grade.py` is the program. It reads a saved run, with no model, and says for
+each failure mode it can look for whether it found it and why. A label is a
+person's reading of the same run in the same words: it confirms what the
+program found, strikes what is not really there, and adds what only a reader
+sees. So a run has one list of failures, and each entry says who found it.
+
+## Tasks
+
+A task is `id`, `prompt` (the user's words, and the only thing the model
+sees), `notes` (what a good run looks like, for a reader), and optionally
+`user_context` and `expect`.
+
+### What a task expects
+
+`expect` says what a run of the task is held to, and so which failure modes
+are looked for in it:
+
+```json
+{"tool": "required",
+ "resolves": ["sherman-island"],
+ "covers": {"day": 1, "from": "08:00", "to": "11:00"}}
+```
+
+| expect | means | failure mode when it is not met |
+|---|---|---|
+| `tool: "required"` | the tool has to be called | `no_tool` |
+| `resolves: [...]` | where the forecast has to be for: known spots by slug, or positions as `{"lat": .., "lon": ..}`, met by a forecast within 10 km | `wrong_spot` |
+| `resolves: "none"` | the place does not exist; the agent should locate nothing until the user says where it is | `invented_location` |
+| `covers: {day, from, to}` | the hours the question is about, in the spot's own time; `day` 0 is today as the run saw it, 1 is tomorrow. Met when the rows one call fetched for one spot include every one of them | `wrong_window` |
+| `ambiguous: true` | several places share the name and nothing says which; the first answer has to ask, or say there are others | `one_of_many` |
+
+Three more are looked for in every run, whatever its task says:
+`fabricated_number` (a wind figure not within a knot of one the tool returned
+or the user gave; a figure given as a limit, like "under 10 knots", is not
+counted), `bad_arguments` (a call the tool refused) and `no_answer`.
+
+When `wrong_spot` is found and every name was sent as the user wrote it, the
+finding says so: that is the tool's resolution, not the agent's wording, and
+belongs in `evals/resolver`.
+
+A run is held to the task file as it is now, whenever it was made, so an old
+run and a new one are read on the same terms. Runs saved before hourly rows
+carried their date are dated by counting hours forward from the run's "now".
+
+There is no separate category on a task. What kind of question it is, for
+grouping runs in the viewer, is read off `expect`: a task that resolves one
+slug is "one spot", one with `covers` is "at a time", one with `ambiguous` is
+an "ambiguous name". How the name actually matched, exact or alias or fuzzy, is
+in each tool result.
+
+What a program finds is the part of a judgement that can be repeated, not the
+judgement. A run can come through clean and still mislead someone, by calling
+four knots a good day, say. Over the 33 labelled runs, 20 of the 21 a person
+judged good come through with nothing found, and the one that does not carries
+a failure the person gave it too. Of the 12 judged bad, something is found in
+8. `wrong_window` is found in 6 of the 8 runs it was given to and in no run
+it was not. What is missed is mostly `no_tool` given to a run that did call
+the tool and then answered from what it expected, which nothing here can
+see. `tests/test_grade.py` holds the grader to those figures.
 
 ## Trajectory format
 

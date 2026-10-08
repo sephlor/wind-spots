@@ -5,9 +5,12 @@ found so far -- a figure that was never in the tool result, an afternoon
 answered with this morning's numbers, 4 knots called a good day -- ends as
 `final_answer`. Someone has to read the trajectory and say.
 
-These are the categories those readings produced, each one named from a run
-that actually happened. Labels are kept beside the runs as JSONL: one line per
-trajectory, carrying enough of the run to be read on its own.
+These are the failure modes those readings produced, each one named from a run
+that actually happened. It is the one list: grade.py looks for most of them in
+a saved run by itself, and a person reading the run confirms what it found,
+strikes what it got wrong, and adds what it cannot see. Labels are kept beside
+the runs as JSONL: one line per reading, carrying enough of the run to be read
+on its own.
 
 A judgement has two parts, and they are independent. The verdict is about the
 person who asked: were they served, or misled. The categories are about the run:
@@ -37,6 +40,10 @@ CATEGORIES = {
     "other": "something worth a note that nothing above covers",
 }
 
+# The ones a program cannot find in a saved run. grade.py looks for all the
+# others; these are only ever a person's to give.
+HUMAN_ONLY = ("bad_verdict", "ignored_user", "other")
+
 # The verdict is the outcome for the person, not a count of what went wrong.
 VERDICTS = {"good": "a person asking this would be served", "bad": "it would mislead or waste them"}
 
@@ -46,13 +53,15 @@ class Label:
     """One person's reading of one trajectory.
 
     `verdict` is the outcome for the person; `categories` is what went wrong,
-    on either verdict.
+    on either verdict. `rejected` is what grade.py found in the run that the
+    person says is not there: a false alarm, kept so it can be counted.
     """
 
     trajectory_id: str
     task_id: str
     verdict: str
     categories: list[str] = field(default_factory=list)
+    rejected: list[str] = field(default_factory=list)
     note: str = ""
     # Enough of the run to make sense of the label on its own, since run files
     # are not kept in the repo.

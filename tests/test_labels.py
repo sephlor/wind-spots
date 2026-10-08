@@ -5,7 +5,7 @@ import json
 import pytest
 
 from evals.agent.label import QuitLabeling, judge
-from evals.agent.labels import CATEGORIES, Label, append, parse_categories, read, tally, unlabeled
+from evals.agent.labels import CATEGORIES, HUMAN_ONLY, Label, append, parse_categories, read, tally, unlabeled
 
 
 def run_record(trajectory_id="abc123", task_id="crissy-now"):
@@ -148,3 +148,25 @@ def test_the_tally_counts_verdicts_and_ranks_failures():
         # as such rather than ranked alongside the ones that cost something.
         "harmless": {"bad_arguments": 1},
     }
+
+
+def test_a_label_keeps_what_was_struck_apart_from_what_was_given(tmp_path):
+    path = tmp_path / "labels.jsonl"
+    append(path, Label(trajectory_id="a", task_id="t", verdict="good", categories=["bad_verdict"], rejected=["wrong_window"]))
+
+    [label] = read(path)
+
+    assert (label["categories"], label["rejected"]) == (["bad_verdict"], ["wrong_window"])
+
+
+def test_the_failure_modes_are_one_list_and_say_which_take_a_reader():
+    assert set(HUMAN_ONLY) < set(CATEGORIES)
+    assert "wrong_spot" in CATEGORIES
+    # Folded into wrong_spot and wrong_window; no label may still carry them.
+    assert not {"name_changed", "day_confusion"} & set(CATEGORIES)
+    from pathlib import Path
+
+    kept = read(Path(__file__).resolve().parents[1] / "evals" / "agent" / "labels.jsonl")
+    assert len(kept) == 33
+    assert all(category in CATEGORIES for label in kept for category in label["categories"])
+

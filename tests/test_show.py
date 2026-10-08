@@ -4,8 +4,8 @@ from evals.agent.show import read_runs, summary, transcript
 from evals.agent.trajectory import StopReason, Trajectory
 
 
-def record(task_id="t1", category="exact", stop=StopReason.FINAL_ANSWER, result=None):
-    trajectory = Trajectory(task_id=task_id, task={"id": task_id, "category": category}, model="fake", system_prompt="sys")
+def record(task_id="t1", stop=StopReason.FINAL_ANSWER, result=None):
+    trajectory = Trajectory(task_id=task_id, task={"id": task_id}, model="fake", system_prompt="sys")
     trajectory.add_user("is crissy on?")
     trajectory.add_model(None, [{"id": "call_0", "name": "get_wind_forecast", "args": {"spots": ["Crissy Field"]}}], {"input_tokens": 100, "output_tokens": 10})
     trajectory.add_tool_result("call_0", "get_wind_forecast", False, result or {"forecasts": []}, 5)
@@ -19,15 +19,15 @@ def test_a_second_sample_is_numbered_in_its_transcript():
     numbered = record()
     numbered["sample"] = 2
 
-    assert transcript(numbered).splitlines()[0].startswith("=== t1  #2  [exact]")
-    assert transcript(record()).splitlines()[0].startswith("=== t1  [exact]")
+    assert transcript(numbered).splitlines()[0].startswith("=== t1  #2  (fake)")
+    assert transcript(record()).splitlines()[0].startswith("=== t1  (fake)")
 
 
 def test_a_transcript_shows_each_step_in_order():
     lines = transcript(record()).splitlines()
 
     assert lines == [
-        "=== t1  [exact]  (fake)",
+        "=== t1  (fake)",
         "USER   is crissy on?",
         'CALL   get_wind_forecast({"spots": ["Crissy Field"]})',
         'RESULT {"forecasts": []}  [5 ms]',
@@ -44,14 +44,14 @@ def test_long_results_are_cut_unless_full():
 
 
 def test_the_summary_has_a_row_per_run_and_totals():
-    text = summary([record("a"), record("b", "alias", StopReason.ERROR)])
+    text = summary([record("a"), record("b", StopReason.ERROR)])
     lines = text.splitlines()
 
     assert lines[0].split() == [
-        "task", "sample", "weather", "category", "stop", "calls", "in", "out", "sec"
+        "task", "sample", "weather", "stop", "calls", "in", "out", "sec"
     ]
-    assert lines[1].split() == ["a", "1", "live", "exact", "final_answer", "1", "300", "30", "1.5"]
-    assert lines[2].split() == ["b", "1", "live", "alias", "error", "1", "300", "30", "1.5"]
+    assert lines[1].split() == ["a", "1", "live", "final_answer", "1", "300", "30", "1.5"]
+    assert lines[2].split() == ["b", "1", "live", "error", "1", "300", "30", "1.5"]
     assert lines[3] == "2 runs: 1 error, 1 final_answer; 600 in / 60 out tokens"
 
 
