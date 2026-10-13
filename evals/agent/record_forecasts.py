@@ -4,6 +4,8 @@
         --note "15:00 local, Crissy 18-22 kt"
     .venv/bin/python -m evals.agent.record_forecasts \
         --into evals/agent/fixtures/2026-07-26-bay-windy-afternoon.json
+    .venv/bin/python -m evals.agent.record_forecasts \
+        --extend evals/agent/fixtures/2026-07-26-bay-windy-afternoon.json
 
 Writes evals/agent/fixtures/<name>.json. Runs with that file in FORECAST_REPLAY
 then see those conditions instead of today's, which is what lets a task state
@@ -29,6 +31,12 @@ cannot drift from what is already there. A live recording carries one UTC
 instant, which each new spot sees at its own local clock. An archived one puts
 every spot at the same local time instead, and says so in its stamps. Either
 way the date is the one already in the file.
+
+--extend lengthens a recording made when a request asked for fewer days than
+it does now. Every spot keeps the hours it has, exactly as they are, and the
+days after them are added from the archived runs, so a task that was answered
+from the first hours is answered the same and one about next week has
+something to be answered from.
 """
 
 import argparse
@@ -46,7 +54,7 @@ os.environ["FORECAST_REPLAY"] = "off"
 import httpx  # noqa: E402
 
 from app.audit import TrafficLog  # noqa: E402
-from app.forecast import ForecastUnavailable, _fetch_payload, request_params  # noqa: E402
+from app.forecast import FORECAST_DAYS, ForecastUnavailable, _fetch_payload, request_params  # noqa: E402
 from app.gazetteer import load_spots  # noqa: E402
 from app.models import Tier  # noqa: E402
 from app.replay import asked_for, key_for, write  # noqa: E402
@@ -122,8 +130,9 @@ class Moment:
 
 
 async def archived(client: httpx.AsyncClient, lat: float, lon: float, date: str) -> dict:
-    """The forecast runs for one spot on one past day, and the day after it."""
-    end = (datetime.fromisoformat(date) + timedelta(days=1)).date().isoformat()
+    """The forecast runs for one spot from one past day, for as many days as
+    a request covers."""
+    end = (datetime.fromisoformat(date) + timedelta(days=FORECAST_DAYS - 1)).date().isoformat()
     response = await client.get(
         ARCHIVED_URL,
         params={
@@ -243,11 +252,50 @@ async def top_up(path: pathlib.Path, wanted: list[str], tier: str) -> None:
     print(f"  {added} added, {len(responses)} spots -> {path}")
 
 
+async def extend(path: pathlib.Path) -> None:
+    """Lengthen every spot in a recording to the days a request asks for now."""
+    data = json.loads(path.read_text())
+    responses = data["responses"]
+    wanted = FORECAST_DAYS * 24
+    short = {key: payload for key, payload in responses.items() if len(payload["hourly"]["time"]) < wanted}
+    print(f"{path.name}: {len(responses)} recorded, {len(short)} shorter than {FORECAST_DAYS} days")
+    if not short:
+        return
+
+    async with httpx.AsyncClient() as client:
+        for key, payload in short.items():
+            hourly = payload["hourly"]
+            lat, lon = (float(part) for part in key.split(","))
+            try:
+                more = (await archived(client, lat, lon, hourly["time"][0][:10]))["hourly"]
+            except (httpx.HTTPError, KeyError) as exc:
+                raise SystemExit(f"  {key}: {exc}; nothing written") from None
+            new = [i for i, stamp in enumerate(more["time"]) if stamp > hourly["time"][-1]]
+            if len(hourly["time"]) + len(new) != wanted or any(more[field][i] is None for field in WIND for i in new):
+                raise SystemExit(f"  {key}: the archive does not hold {FORECAST_DAYS} whole days; nothing written")
+            hourly["time"] += [more["time"][i] for i in new]
+            for field in WIND:
+                hourly[field] += [more[field][i] for i in new]
+            print(f"  {key}  {hourly['time'][0]} to {hourly['time'][-1]}")
+
+    write(
+        path,
+        name=data["name"],
+        recorded_at=data["recorded_at"],
+        note=data["note"],
+        responses=responses,
+        # Every spot now answers the request made today.
+        requests=requests_for(responses),
+    )
+    print(f"  {len(short)} lengthened -> {path}")
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--into", type=pathlib.Path, help="add missing spots to this recording")
+    parser.add_argument("--extend", type=pathlib.Path, help="lengthen this recording to the days a request asks for now")
     parser.add_argument(
         "--spot", action="append", default=[], metavar="SLUG",
         help="with --into, a spot to add, by slug or name; repeat for more",
@@ -261,8 +309,11 @@ async def main() -> None:
     if args.into:
         await top_up(args.into, args.spot, args.tier)
         return
+    if args.extend:
+        await extend(args.extend)
+        return
     if not args.name:
-        raise SystemExit("--name is required unless you are recording --into an existing file.")
+        raise SystemExit("--name is required unless you are recording --into or extending an existing file.")
 
     spots = [spot for spot in load_spots() if spot.tier.value == args.tier]
     if not spots:

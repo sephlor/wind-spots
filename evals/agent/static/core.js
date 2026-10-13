@@ -57,7 +57,8 @@ function expectParts(expect) {
   else if (expect.resolves) parts.push("resolves " + expect.resolves.map(place).join(" + "));
   if (expect.covers) {
     const c = expect.covers;
-    parts.push(`covers ${DAY[c.day] ?? `in ${c.day} days`} ${c.from === c.to ? c.from : `${c.from}–${c.to}`}`);
+    const day = typeof c.day === "string" ? c.day : DAY[c.day] ?? `in ${c.day} days`;
+    parts.push(`covers ${day} ${c.from === c.to ? c.from : `${c.from}–${c.to}`}`);
   }
   if (expect.ambiguous) parts.push("says the name is ambiguous");
   return parts;

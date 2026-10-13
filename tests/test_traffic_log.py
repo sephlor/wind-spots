@@ -22,6 +22,7 @@ UNKNOWN_SPOT = "xqzjv kwpq"  # matches nothing, not even fuzzy
 FORECAST = Forecast(
     current=CurrentConditions(
         time="2026-09-16T14:00",
+        day="Wed",
         wind_speed_kt=18.0,
         wind_gusts_kt=24.0,
         wind_direction_deg=270.0,

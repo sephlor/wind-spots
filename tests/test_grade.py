@@ -303,3 +303,21 @@ def test_every_expectation_in_the_task_set_names_a_spot_that_exists():
 def test_the_failure_modes_are_one_list_and_say_which_take_a_reader():
     assert set(READER_ONLY) < set(FAILURE_MODES)
     assert "wrong_spot" in FAILURE_MODES
+
+
+def test_a_window_can_name_its_day_so_the_weekend_is_checked_from_any_day():
+    """The run here sees a Sunday. Sunday is today; Saturday is six days on."""
+    sunday = {"covers": {"day": "sunday", "from": "12:00", "to": "17:00"}}
+    saturday = {"covers": {"day": "saturday", "from": "12:00", "to": "17:00"}}
+    today = run(({"start": "weekend"}, [spot("third-avenue-lower", hourly("2026-05-17T11:00", 10))]))
+
+    assert finding(grade(today, sunday), "wrong_window")[0] is False
+    was_found, detail = finding(grade(today, saturday), "wrong_window")
+    assert was_found and "needed 2026-05-23T12:00 to 17:00" in detail
+
+
+def test_a_day_that_is_neither_a_count_nor_a_weekday_is_refused():
+    check_expect({"covers": {"day": "sunday", "from": "12:00", "to": "17:00"}})
+    for day in ("someday", "Sunday", -1, True, 1.5):
+        with pytest.raises(ValueError, match="or a weekday"):
+            check_expect({"covers": {"day": day, "from": "12:00", "to": "17:00"}})

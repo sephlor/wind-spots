@@ -333,7 +333,7 @@ def traffic(tmp_path, monkeypatch):
     async def forecast(client, lat, lon, hours, log, start=None):
         return Forecast(
             current=CurrentConditions(
-                time="2026-09-16T14:00", wind_speed_kt=18.0, wind_gusts_kt=24.0,
+                time="2026-09-16T14:00", day="Wed", wind_speed_kt=18.0, wind_gusts_kt=24.0,
                 wind_direction_deg=270.0, wind_direction_compass="W", temperature_f=62.0,
             ),
             hourly=(),

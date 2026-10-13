@@ -2,12 +2,13 @@
 
 import asyncio
 import json
+from datetime import datetime
 
 import httpx
 import pytest
 
 from app.audit import TrafficLog
-from app.forecast import ForecastUnavailable, fetch_forecast, open_meteo_client
+from app.forecast import FORECAST_DAYS, ForecastUnavailable, fetch_forecast, open_meteo_client, request_params
 from app.replay import LEGACY_REQUEST, GeocodeRecording, Recording, asked_for, geocode_replay, key_for, write
 
 CRISSY = (37.8043, -122.4658)
@@ -29,6 +30,10 @@ PAYLOAD = {
 }
 
 
+# What the client asks Open-Meteo for now, as a recording keeps it.
+TODAYS_REQUEST = asked_for(request_params(*CRISSY))
+
+
 @pytest.fixture
 def recording(tmp_path):
     path = tmp_path / "bay-morning.json"
@@ -38,6 +43,7 @@ def recording(tmp_path):
         recorded_at="2026-10-07T17:30:00Z",
         note="10:30 local, light and building",
         responses={key_for(*CRISSY): PAYLOAD},
+        requests={key_for(*CRISSY): TODAYS_REQUEST},
     )
     return Recording(path)
 
@@ -160,7 +166,8 @@ def test_what_is_recorded_can_be_replayed(tmp_path):
         )
     )
     path = tmp_path / "round-trip.json"
-    write(path, name="round-trip", recorded_at="2026-10-07T17:30:00Z", note="", responses=responses)
+    write(path, name="round-trip", recorded_at="2026-10-07T17:30:00Z", note="", responses=responses,
+          requests={key: TODAYS_REQUEST for key in responses})
 
     forecast = forecast_for(httpx.AsyncClient(transport=Recording(path).transport()), *CRISSY)
 
@@ -172,19 +179,28 @@ def test_what_is_recorded_can_be_replayed(tmp_path):
 FIXTURES = __import__("pathlib").Path(__file__).resolve().parents[1] / "evals" / "agent" / "fixtures"
 
 
-def test_recordings_from_before_requests_were_kept_still_fit_what_is_asked_today():
-    """The three oldest recordings hold no requests.
-    They were all asked what the client asks now, and must go on being served."""
-    from app.forecast import request_params
-
-    assert asked_for(request_params(37.8043, -122.4658)) == LEGACY_REQUEST
+def test_every_kept_recording_answers_what_is_asked_today():
+    """Each says what it was recorded for, and that is today's request for all
+    the days it covers."""
     kept = sorted(FIXTURES.glob("*.json"))
     assert len(kept) >= 3
     for path in kept:
         recording = Recording(path)
+        assert set(recording.requests) == set(recording.responses), path.name
         lat, lon = next(iter(recording.responses)).split(",")
         forecast = forecast_for(httpx.AsyncClient(transport=recording.transport()), float(lat), float(lon))
         assert forecast.hourly, path.name
+        days = datetime.fromisoformat(forecast.available_to) - datetime.fromisoformat(forecast.available_from)
+        assert days.days == FORECAST_DAYS - 1, path.name
+
+
+def test_a_recording_from_before_requests_were_kept_is_read_as_two_days_and_refused(tmp_path):
+    path = tmp_path / "old.json"
+    write(path, name="old", recorded_at="", note="", responses={key_for(*CRISSY): PAYLOAD})
+
+    assert Recording(path).request(*CRISSY) == LEGACY_REQUEST != TODAYS_REQUEST
+    with pytest.raises(ForecastUnavailable, match="forecast_days was '2', now '14'"):
+        forecast_for(httpx.AsyncClient(transport=Recording(path).transport()), *CRISSY)
 
 
 def test_a_request_the_recording_was_not_made_for_is_refused_and_says_what_differs(recording, monkeypatch):
@@ -196,21 +212,21 @@ def test_a_request_the_recording_was_not_made_for_is_refused_and_says_what_diffe
         forecast_for(httpx.AsyncClient(transport=recording.transport()), *CRISSY)
 
     assert "recorded for a different request" in str(refused.value)
-    assert "forecast_days was '2', now '7'" in str(refused.value)
+    assert "forecast_days was '14', now '7'" in str(refused.value)
 
 
 def test_a_recording_that_kept_its_request_is_held_to_it(tmp_path):
     from app.forecast import request_params
 
-    asked = asked_for(request_params(*CRISSY))
+    asked = TODAYS_REQUEST
     path = tmp_path / "week.json"
     write(path, name="week", recorded_at="", note="", responses={key_for(*CRISSY): PAYLOAD},
           requests={key_for(*CRISSY): {**asked, "forecast_days": "7"}})
     recording = Recording(path)
 
     assert json.loads(path.read_text())["requests"][key_for(*CRISSY)]["forecast_days"] == "7"
-    # Recorded for seven days, asked for two: the other way round is refused too.
-    with pytest.raises(ForecastUnavailable, match="forecast_days was '7', now '2'"):
+    # Recorded for seven days, asked for fourteen.
+    with pytest.raises(ForecastUnavailable, match="forecast_days was '7', now '14'"):
         forecast_for(httpx.AsyncClient(transport=recording.transport()), *CRISSY)
 
     write(path, name="week", recorded_at="", note="", responses={key_for(*CRISSY): PAYLOAD},
@@ -224,7 +240,7 @@ def test_a_new_recording_keeps_what_each_response_was_asked_for():
     kept = requests_for(["37.8043,-122.4658", "37.7562,-122.5102"])
 
     assert set(kept) == {"37.8043,-122.4658", "37.7562,-122.5102"}
-    assert kept["37.8043,-122.4658"] == LEGACY_REQUEST
+    assert kept["37.8043,-122.4658"] == TODAYS_REQUEST
     assert "latitude" not in kept["37.8043,-122.4658"]
 
 
@@ -360,7 +376,7 @@ def test_the_tool_answers_for_tomorrow_morning_when_asked_from_there(strong):
     assert [row.time for row in spot.forecast.hourly] == [
         "2026-05-18T08:00", "2026-05-18T09:00", "2026-05-18T10:00", "2026-05-18T11:00"]
     assert spot.forecast.current.time == "2026-05-17T11:30"
-    assert (spot.forecast.available_from, spot.forecast.available_to) == ("2026-05-17T00:00", "2026-05-18T23:00")
+    assert (spot.forecast.available_from, spot.forecast.available_to) == ("2026-05-17T00:00", "2026-05-30T23:00")
 
 
 def test_a_bare_date_starts_at_the_beginning_of_that_day_and_no_start_means_now(strong):
@@ -382,11 +398,12 @@ def test_the_tool_takes_tomorrow_morning_in_those_words(strong):
 
 
 def test_a_time_beyond_the_data_returns_no_rows_and_says_where_the_data_ends(strong):
-    response = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="2026-05-22", hours=6))
+    response = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="2026-06-02", hours=6))
 
     [spot] = response.forecasts
     assert spot.error is None and spot.forecast.hourly == ()
-    assert spot.forecast.available_to == "2026-05-18T23:00"
+    assert spot.forecast.available_to == "2026-05-30T23:00"
+    assert "2026-05-30T23:00" in spot.forecast.no_data
 
 
 def test_a_start_the_tool_cannot_read_is_an_error_the_model_can_act_on(strong):
@@ -396,14 +413,37 @@ def test_a_start_the_tool_cannot_read_is_an_error_the_model_can_act_on(strong):
         async with Client(strong.mcp) as client:
             return await client.call_tool("get_wind_forecast", arguments)
 
-    refused = asyncio.run(call({"spots": ["Coyote Point"], "start": "next friday"}))
+    refused = asyncio.run(call({"spots": ["Coyote Point"], "start": "in three days"}))
     served = asyncio.run(call({"spots": ["Coyote Point"], "start": "2026-05-17T18:00", "hours": 1}))
 
     assert refused.is_error
     assert "local date" in refused.content[0].text and "tomorrow 08:00" in refused.content[0].text
     [row] = served.structured_content["forecasts"][0]["forecast"]["hourly"]
     assert row["time"] == "2026-05-17T18:00"
-    assert served.structured_content["forecasts"][0]["forecast"]["available_to"] == "2026-05-18T23:00"
+    assert served.structured_content["forecasts"][0]["forecast"]["available_to"] == "2026-05-30T23:00"
+
+
+def test_the_weekend_is_asked_for_in_that_word_and_dated_at_each_spot(strong):
+    """The recording is a Sunday in the Bay, so the weekend there is what is
+    left of today: the daytime hours still to come, each saying its day."""
+    response = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="this weekend", hours=1))
+
+    rows = response.forecasts[0].forecast.hourly
+    assert response.forecasts[0].forecast.current.day == "Sun"
+    assert [row.time for row in rows] == [f"2026-05-17T{hour}:00" for hour in range(11, 21)]
+    assert {row.day for row in rows} == {"Sun"}
+
+
+def test_a_weekday_and_a_week_are_asked_for_by_name(strong):
+    saturday = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="saturday 14:00", hours=2))
+    next_week = asyncio.run(strong.get_wind_forecast(spots=["Coyote Point"], start="next week"))
+
+    assert [(row.time, row.day) for row in saturday.forecasts[0].forecast.hourly] == [
+        ("2026-05-23T14:00", "Sat"), ("2026-05-23T15:00", "Sat")]
+    rows = next_week.forecasts[0].forecast.hourly
+    # Monday to Sunday, thirteen daytime hours of each.
+    assert (rows[0].time, rows[-1].time, len(rows)) == ("2026-05-18T08:00", "2026-05-24T20:00", 7 * 13)
+    assert [row.day for row in rows[::13]] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
 def test_the_chat_page_passes_start_through_too(strong):
@@ -417,7 +457,7 @@ def test_the_tool_tells_the_model_how_time_works():
 
     [tool] = asyncio.run(server.mcp.list_tools())
 
-    for said in ("LOCAL TO THAT SPOT", "`start`", "TWO DAYS", "available_to", "current.time"):
+    for said in ("LOCAL TO THAT SPOT", "`start`", "TWO WEEKS", "available_to", "current.time", "weekend", "saturday"):
         assert said in tool.description, said
     assert tool.input_schema["properties"]["hours"]["default"] == server.DEFAULT_HOURS == 6
     assert "start" not in tool.input_schema.get("required", [])

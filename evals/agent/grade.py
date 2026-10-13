@@ -28,7 +28,10 @@ A task says what to hold a run to in its `expect` field:
 position is `{"lat": .., "lon": ..}` and is met by a forecast within
 POSITION_KM of it; "none" means the place is made up, and the agent should
 find nothing for it until the user says where it is. `covers` is the hours the question is about, in the spot's own
-time: `day` 0 is today as the run saw it and 1 is tomorrow. It is met when the
+time: `day` 0 is today as the run saw it and 1 is tomorrow, or it is a weekday
+by name, "sunday", meaning the next one or today if today is it. A weekday is
+what a question about "the weekend" needs, since how many days off that is
+depends on the day the run was made. It is met when the
 rows one call fetched for one spot include every one of those hours.
 
 Three failure modes are looked for in every run, whatever its task says:
@@ -48,6 +51,9 @@ import re
 from datetime import datetime, timedelta
 
 TOOL = "get_wind_forecast"
+
+# A day a task can name instead of counting to it.
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 FAILURE_MODES = {
     "fabricated_number": "a figure in the answer that appears nowhere in the tool result",
@@ -119,8 +125,12 @@ def check_expect(expect) -> None:
         covers = expect["covers"]
         if not isinstance(covers, dict) or covers.keys() != {"day", "from", "to"}:
             raise ValueError("expect.covers must have day, from and to")
-        if not isinstance(covers["day"], int) or isinstance(covers["day"], bool) or covers["day"] < 0:
-            raise ValueError("expect.covers.day must be 0 for today, 1 for tomorrow, and so on")
+        day = covers["day"]
+        counted = isinstance(day, int) and not isinstance(day, bool) and day >= 0
+        if not counted and day not in WEEKDAYS:
+            raise ValueError(
+                "expect.covers.day must be 0 for today, 1 for tomorrow, and so on, or a weekday such as \"sunday\""
+            )
         try:
             first, last = (datetime.strptime(covers[name], "%H:%M") for name in ("from", "to"))
         except (TypeError, ValueError):
@@ -259,7 +269,11 @@ def _wrong_window(record: dict, covers: dict) -> dict:
         forecast = entry.get("forecast")
         if not forecast or not forecast.get("current", {}).get("time"):
             continue
-        day = datetime.strptime(forecast["current"]["time"][:10], "%Y-%m-%d") + timedelta(days=covers["day"])
+        today = datetime.strptime(forecast["current"]["time"][:10], "%Y-%m-%d")
+        ahead = covers["day"]
+        if ahead in WEEKDAYS:
+            ahead = (WEEKDAYS.index(ahead) - today.weekday()) % 7
+        day = today + timedelta(days=ahead)
         needed = [day.replace(hour=hour).strftime(STAMP) for hour in range(first, last + 1)]
         fetched = set(row_stamps(forecast))
         missing = [stamp for stamp in needed if stamp not in fetched]

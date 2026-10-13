@@ -96,25 +96,35 @@ forecast is `current` (conditions now, with the spot's local date and time),
 `hourly` (one row per hour, each stamped like `2026-05-18T08:00`), and
 `available_from` / `available_to`, the first and last hour there is any data
 for. The date on a row is what keeps tomorrow's 08:00 from reading as today's.
+`current` and every row also say which day of the week they are (`day`,
+`"Sat"`), since a reader handed a bare date gets that wrong.
 
 `start` and `hours` say which rows come back: `hours` rows beginning at
 `start`. A caller usually does not know what day it is at the spot, so `start`
-takes the day by name: `today` or `tomorrow`, with an optional time or part of
-the day (`tomorrow 08:00`, `tomorrow morning`, `today 18:00`, or just `18:00`
-or `evening` for today). Morning starts at 06:00, afternoon at 12:00, evening
-at 17:00 and night at 20:00. It also takes a local date (`2026-05-18`, the
+takes the day by name: `today`, `tomorrow` or a weekday, with an optional time
+or part of the day (`tomorrow 08:00`, `tomorrow morning`, `saturday`,
+`sat 14:00`, `today 18:00`, or just `18:00` or `evening` for today). A weekday
+is the next one, or today if today is it. Morning starts at 06:00, afternoon
+at 12:00, evening at 17:00 and night at 20:00. It takes a stretch of days too:
+`weekend` (the coming Saturday and Sunday, or what is left of this one),
+`this week` (today to Sunday) and `next week` (the Monday to Sunday after).
+Those return every daytime hour, 08:00 to 20:00, of each day still to come,
+and `hours` is not used. It also takes a local date (`2026-05-18`, the
 start of that day) or date and time (`2026-05-18T08:00`). Either way it is read
 in each spot's own time and takes no zone. Left out, the rows begin now.
 Anything else is refused with what is accepted.
 `hours` defaults to 6; `FORECAST_DEFAULT_HOURS` changes that.
 
-The data reaches about two days, today and tomorrow from local midnight
-(`FORECAST_DAYS` in `app/forecast.py`). A window that runs past the end comes
+The data reaches two weeks from local midnight today (`FORECAST_DAYS` in
+`app/forecast.py`), which is as far as "next week" can be from any day of this
+one. Every request to Open-Meteo asks for all of it, and the hours wanted are
+picked out afterwards: which dates "Saturday" means is only known once the
+answer says what day it is at the spot. A window that runs past the end comes
 back shorter, and one that begins outside it, before or after, comes back with
 no rows and a `no_data` message saying that `current` is the wind now, not at
 the time asked about. Either way `available_to` says where the data stops, so
-a question about Friday can be answered with "the forecast ends Tuesday night"
-rather than a guess.
+a question about a month from now can be answered with where the forecast
+ends rather than a guess.
 
 **A fuzzy match below a confidence bar is not acted on.** A typo of a known
 spot scores well above it; a coincidental overlap of letters does not

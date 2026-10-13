@@ -26,7 +26,7 @@ BAY_AREA = {"lat": 37.8, "lon": -122.3}
 
 FORECAST = Forecast(
     current=CurrentConditions(
-        time="2026-01-01T14:00", wind_speed_kt=15.0, wind_gusts_kt=20.0,
+        time="2026-01-01T14:00", day="Thu", wind_speed_kt=15.0, wind_gusts_kt=20.0,
         wind_direction_deg=270.0, wind_direction_compass="W", temperature_f=60.0,
     ),
     hourly=(),

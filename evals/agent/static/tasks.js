@@ -91,7 +91,7 @@ function renderTaskForm(draft = null) {
     el("p", { class: "hint" }, "What a run is held to, and so which failure modes are looked for in it: " +
       '{"tool": "required", "resolves": ["sherman-island"], "covers": {"day": 1, "from": "08:00", "to": "11:00"}}. ' +
       'resolves takes spot slugs, positions as {"lat": .., "lon": ..}, or "none" for a place that does not exist; ' +
-      'covers counts day 0 as today as the run sees it; "ambiguous": true is for a name several places share.'),
+      'covers counts day 0 as today as the run sees it, or names a weekday ("sunday"); "ambiguous": true is for a name several places share.'),
     el("div", {}, save, problem));
   form.onsubmit = async (event) => {
     event.preventDefault();

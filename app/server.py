@@ -321,7 +321,8 @@ async def get_wind_forecast(
     ],
     hours: Annotated[
         int,
-        Field(description="How many hourly rows to return, counting from `start`. Enough to cover the time asked about."),
+        Field(description="How many hourly rows to return, counting from `start`. Enough to cover the time asked about. "
+            'Not used when `start` is "weekend", "this week" or "next week".'),
     ] = DEFAULT_HOURS,
     near: Annotated[
         NearHint | None,
@@ -333,8 +334,9 @@ async def get_wind_forecast(
     start: Annotated[
         str | None,
         Field(
-            description='When the hourly rows begin, in the spot\'s local time. Leave out only for a question about now. "tomorrow", '
-            '"tomorrow 08:00", "tomorrow morning", "today 18:00", "evening", or a date such as "2026-05-18" or '
+            description='When the hourly rows begin, in the spot\'s local time. Leave out only for a question about now. '
+            '"tomorrow", "tomorrow 08:00", "saturday", "sat 14:00", "today 18:00", "evening"; "weekend", '
+            '"this week" or "next week" for every daytime hour of it; or a date such as "2026-05-18" or '
             '"2026-05-18T08:00". 24-hour HH:MM, no time zone.'
         ),
     ] = None,
@@ -382,20 +384,28 @@ async def get_wind_forecast(
 
     `start`: when the hourly rows begin, in the spot's own local time. Leave it
     out ONLY when the question is about now. If the user names any other time
-    -- tomorrow, this evening, 3 pm -- you must send it, or the rows you get
-    back are for the wrong hours. You do not know today's date, so name the
-    day rather than guessing one:
+    -- tomorrow, this evening, 3 pm, Saturday, this weekend -- you must send
+    it, or the rows you get back are for the wrong hours. You do not know
+    today's date or what day of the week it is, so name the day rather than
+    working out a date:
     - "tomorrow", "tomorrow 08:00", "today 18:00", or just "18:00" for today.
+    - A weekday: "saturday", "sat 14:00", "sunday afternoon". It means the next
+      one, or today if today is that day.
     - "tomorrow morning", "afternoon", "evening", "night": morning starts at
       06:00, afternoon at 12:00, evening at 17:00, night at 20:00.
+    - A stretch of days: "weekend" (Saturday and Sunday), "this week" (today
+      to Sunday), "next week" (the Monday to Sunday after). These return every
+      daytime hour, 08:00 to 20:00, of each day in it, and `hours` is not used.
+      Use them when the user asks about the weekend or the week as a whole.
     - A date, "2026-05-18" or "2026-05-18T08:00", once you have read today's
       date from `current.time` in a result.
     Clock times are 24-hour HH:MM: "08:00", not "8am". No time zone, and
-    nothing else: "next Friday" or "this weekend" is refused.
+    nothing else: "next Friday" or "in three days" is refused.
 
     `hours` (optional): how many hourly rows to return from `start`. Ask for
     enough to cover the question: the default suits "this afternoon"; for
-    "tomorrow 8 to 11" send start "tomorrow 08:00" and hours 4.
+    "tomorrow 8 to 11" send start "tomorrow 08:00" and hours 4; for "Saturday"
+    send start "saturday 08:00" and hours 12.
 
     WHAT COMES BACK
 
@@ -405,8 +415,10 @@ async def get_wind_forecast(
     A forecast has `current` (conditions now, and `current.time`, the local
     date and time at that spot), `hourly` (one row per hour), and
     `available_from` / `available_to`. Every time is LOCAL TO THAT SPOT and
-    carries its date: "2026-05-18T08:00" is 8 am on the 18th there. Say times
-    in that local time. Speeds are knots (`wind_speed_kt`, `wind_gusts_kt`).
+    carries its date, with the day of the week beside it in `day`:
+    "2026-05-18T08:00", "Mon" is 8 am on Monday the 18th there. Say times in
+    that local time, and take the day of the week from `day`, never from your
+    own reckoning. Speeds are knots (`wind_speed_kt`, `wind_gusts_kt`).
 
     `spot` is the place that was matched. When it is not what the user typed,
     tell them which place you are reporting, and if you were given no `near`
@@ -429,16 +441,20 @@ async def get_wind_forecast(
 
     HOW FAR AHEAD
 
-    There are about TWO DAYS of data: today and tomorrow. `available_from` and
+    There are about TWO WEEKS of data, from today. `available_from` and
     `available_to` say exactly which hours exist for a spot. Rows stop at
     `available_to`. A `start` outside that range returns no rows and a
     `no_data` message saying so; `current` is then still the wind right now,
     and must not be given as the answer for the time the user asked about.
     - Do not state wind for an hour you have no row for. Call again with a
-      `start` and `hours` that reach it.
-    - If the user asks about a time beyond `available_to` -- "Friday", "next
-      week" -- say the forecast only reaches that far. Never fill the gap with
-      a guess, a seasonal average or the nearest rows you have.
+      `start` and `hours` that reach it, even if you already have a result for
+      the same spot.
+    - A forecast gets less certain the further out it is. For anything more
+      than about three days ahead, say it is an early look that is likely to
+      change.
+    - If the user asks about a time beyond `available_to`, say the forecast
+      only reaches that far. Never fill the gap with a guess, a seasonal
+      average or the nearest rows you have.
     """
 
     try:

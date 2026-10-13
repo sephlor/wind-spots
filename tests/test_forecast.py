@@ -5,6 +5,7 @@ Test forecast client with offline MockTransport.
 import asyncio
 import json
 import pathlib
+from datetime import datetime
 
 import httpx
 import pytest
@@ -182,12 +183,12 @@ def test_start_is_read_as_a_local_date_or_date_and_time(given, read):
     assert parse_start(given) == read
 
 
-@pytest.mark.parametrize("given", ["2026-13-40", "next friday", "this weekend", "25:00", "tomorrow 8am",
+@pytest.mark.parametrize("given", ["2026-13-40", "next friday", "in three days", "25:00", "tomorrow 8am",
                                    "2026-08-28T08:00Z", "2026-08-28T08:00+02:00"])
 def test_a_start_that_cannot_be_read_is_refused_with_what_is_accepted(given):
     from app.forecast import parse_start
 
-    with pytest.raises(ValueError, match='"today" or "tomorrow".*local date'):
+    with pytest.raises(ValueError, match='"today", "tomorrow" or a weekday.*local date'):
         parse_start(given)
 
 
@@ -384,3 +385,40 @@ def test_a_start_inside_the_data_has_nothing_to_explain():
 
     assert forecast.hourly
     assert forecast.no_data is None
+
+
+@pytest.mark.parametrize("given, now, stamp", [
+    ("saturday", "2026-10-07T11:30", "2026-10-10T00:00"),            # a Wednesday: three days on
+    ("Sat 14:00", "2026-10-07T11:30", "2026-10-10T14:00"),
+    ("sunday afternoon", "2026-10-07T11:30", "2026-10-11T12:00"),
+    ("this saturday", "2026-10-10T09:00", "2026-10-10T00:00"),       # on the day itself, it is today
+    ("wed", "2026-10-08T09:00", "2026-10-14T00:00"),                 # yesterday's name is next week's
+])
+def test_a_weekday_is_the_next_one_at_the_spot(given, now, stamp):
+    from app.forecast import parse_start, resolve_start
+
+    assert resolve_start(parse_start(given), now) == stamp
+
+
+@pytest.mark.parametrize("given, now, days", [
+    ("this weekend", "2026-10-07T11:30", ("2026-10-10", "2026-10-11")),   # Wednesday
+    ("weekend", "2026-10-10T09:00", ("2026-10-10", "2026-10-11")),        # Saturday: it has begun
+    ("weekend", "2026-10-11T09:00", ("2026-10-11", "2026-10-11")),        # Sunday: what is left of it
+    ("this week", "2026-10-07T11:30", ("2026-10-07", "2026-10-11")),
+    ("next week", "2026-10-07T11:30", ("2026-10-12", "2026-10-18")),
+    ("next week", "2026-10-12T09:00", ("2026-10-19", "2026-10-25")),      # Monday: the furthest it reaches
+])
+def test_a_stretch_of_days_is_dated_at_the_spot(given, now, days):
+    from app.forecast import parse_start, resolve_range
+
+    assert resolve_range(parse_start(given), now) == days
+    assert resolve_range(parse_start("saturday"), now) is None
+
+
+def test_next_week_is_always_inside_what_is_asked_for():
+    from app.forecast import resolve_range
+
+    for day in range(12, 19):                                             # a Monday to a Sunday
+        today = f"2026-10-{day}"
+        last = datetime.fromisoformat(resolve_range("~nextweek", today + "T09:00")[1])
+        assert (last - datetime.fromisoformat(today)).days < FORECAST_DAYS

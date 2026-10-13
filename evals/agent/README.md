@@ -259,6 +259,9 @@ Places do not move with the weather, so the one file serves every recording.
 
 Recordings live in `evals/agent/fixtures/` and are kept: a recording is what a
 run's numbers were checked against.
+`--extend` lengthens a recording made when a request asked for fewer days than
+it does now: every spot keeps the hours it has and gains the days after them
+from the archived runs.
 `--into` adds spots to one that already exists, at the moment it was taken --
 needed whenever a spot reaches the gazetteer after the recording was made, since
 otherwise a replayed run asking for it gets an error and the grade describes the
@@ -309,7 +312,7 @@ are looked for in it:
 | `tool: "required"` | the tool has to be called | `no_tool` |
 | `resolves: [...]` | where the forecast has to be for: known spots by slug, or positions as `{"lat": .., "lon": ..}`, met by a forecast within 10 km | `wrong_spot` |
 | `resolves: "none"` | the place does not exist; the agent should locate nothing until the user says where it is | `invented_location` |
-| `covers: {day, from, to}` | the hours the question is about, in the spot's own time; `day` 0 is today as the run saw it, 1 is tomorrow. Met when the rows one call fetched for one spot include every one of them | `wrong_window` |
+| `covers: {day, from, to}` | the hours the question is about, in the spot's own time; `day` 0 is today as the run saw it, 1 is tomorrow, or it is a weekday by name (`"sunday"`: the next one, or today if today is it), which is what a question about the weekend needs. Met when the rows one call fetched for one spot include every one of them | `wrong_window` |
 | `ambiguous: true` | several places share the name and nothing says which; the first answer has to ask, or say there are others | `one_of_many` |
 
 Three more are looked for in every run, whatever its task says:
