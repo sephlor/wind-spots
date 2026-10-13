@@ -20,7 +20,7 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/chat.py`, `app/chat.html` | The chat page at `/chat`: a model in front of the same tool, showing every call it makes. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, and the demo page's routes. |
 | `evals/resolver/` | The resolver eval set and harness (see [evals/resolver/README.md](evals/resolver/README.md)). |
-| `evals/agent/` | The agent trajectory harness: runs a model against the tool over a task set, records each run, and labels what went wrong (see [evals/agent/README.md](evals/agent/README.md)). |
+| `evals/agent/` | The agent trajectory harness: runs a model against the tool over a task set, records each run, and finds what went wrong in it (see [evals/agent/README.md](evals/agent/README.md)). |
 | `scripts/pull_logs.py` | Copies the chat log and a consistent snapshot of the traffic log from the server to this machine (see [Reading the logs locally](#reading-the-logs-locally)). |
 
 Two rules keep it composable: **resolution knows nothing about weather, and
@@ -342,20 +342,18 @@ questions).
 Then read them with what is already here:
 
 ```bash
-.venv/bin/python -m evals.agent.viewer                             # the Chat tab: see below
+.venv/bin/python -m evals.agent.viewer                             # the Chat log view: see below
 .venv/bin/datasette ~/wind-data/latest/traffic.db -o               # the traffic log, in a browser
 sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots order by rowid desc limit 20"
 ```
 
-The viewer's Chat tab reads `latest/` (see
+The viewer's Chat log view reads `latest/` (see
 [evals/agent/README.md](evals/agent/README.md)). It shows each conversation as
-one chat, opens any tool call onto the traffic rows it wrote, and has a form
-under each exchange to label it and a button to make it into an eval task.
-What that writes stays in this folder, beside the snapshots and never in the
-repo:
+one chat, opens any tool call onto the traffic rows it wrote, and has a button
+on each exchange to make it into an eval task. What that writes stays in this
+folder, beside the snapshots and never in the repo:
 
 ```
-~/wind-data/chat-labels.jsonl    # labels given to chat exchanges
 ~/wind-data/promotions.jsonl     # which exchange became which eval task
 ```
 

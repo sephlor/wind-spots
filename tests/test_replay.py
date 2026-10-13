@@ -173,7 +173,7 @@ FIXTURES = __import__("pathlib").Path(__file__).resolve().parents[1] / "evals" /
 
 
 def test_recordings_from_before_requests_were_kept_still_fit_what_is_asked_today():
-    """The three recordings the labels were made against hold no requests.
+    """The three oldest recordings hold no requests.
     They were all asked what the client asks now, and must go on being served."""
     from app.forecast import request_params
 

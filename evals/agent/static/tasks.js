@@ -1,10 +1,9 @@
-// The run viewer: the eval task set, and making a task out of something a person asked.
+// The viewer: the eval task set, and making a task out of something a person asked.
 // Plain scripts loaded in order by index.html; they share one global scope.
 
-let showingTasks = false;
 let taskInfo = { tasks: [], promotions: null, path: "" };
-// The task in the form: its id when editing one, null when adding.
-let editing = null;
+// `open` is the task in the form: its id when editing one, null when adding.
+const taskState = { sort: null, dir: 1, open: null };
 // The chat exchange a new task is being made from, if it is.
 let origin = null;
 
@@ -17,44 +16,46 @@ async function loadTasks() {
   taskInfo = await getJSON("api/tasks");
 }
 
-async function openTasks(draft = null) {
-  showingTasks = true;
-  renderSources();
-  history.replaceState(null, "", "#" + new URLSearchParams({ view: "tasks" }));
-  try {
-    await loadTasks();
-  } catch (error) {
-    $("tasks-about").textContent = error.message;
-    $("tasks-head").replaceChildren();
-    $("tasks-rows").replaceChildren();
-    $("task-form").replaceChildren();
-    return;
-  }
+async function openTasks(params = {}, draft = null) {
+  await loadTasks();
+  if (!draft) origin = null;
+  taskState.open = draft ? null : taskInfo.tasks.some((task) => task.id === params.open) ? params.open : null;
   renderTasks();
   renderTaskForm(draft);
 }
 
+function pickTask(id) {
+  taskState.open = id;
+  origin = null;
+  setHash({ view: "tasks", open: id });
+  renderTasks();
+  renderTaskForm();
+}
+
 function renderTasks() {
   const add = el("button", { type: "button" }, "Add a task");
-  add.onclick = () => { editing = null; origin = null; renderTasks(); renderTaskForm(); };
-  $("tasks-about").replaceChildren(`${plural(taskInfo.tasks.length, "task")} in ${taskInfo.path}`, add);
+  add.onclick = () => pickTask(null);
+  const expecting = taskInfo.tasks.filter((task) => task.expect).length;
+  $("tasks-about").replaceChildren(
+    `${plural(taskInfo.tasks.length, "task")}, ${expecting} with expectations, in ${taskInfo.path}`, add);
+  const columns = [
+    { label: "id", get: (task) => task.id },
+    { label: "kind", get: (task) => task.kind, wrap: true },
+    { label: "prompt", get: (task) => task.prompt, wrap: true },
+    { label: "expects", get: (task) => expectText(task.expect), wrap: true },
+  ];
   // Where a task came from is private, and is shown only where that record is.
-  const origins = taskInfo.promotions != null;
-  const columns = ["id", "kind", "prompt", ...(origins ? ["from"] : [])];
-  $("tasks-head").replaceChildren(...columns.map((name) => el("th", {}, name)));
-  $("tasks-rows").replaceChildren(...taskInfo.tasks.map((task) => {
-    const from = promotedFrom(task.id).map((p) => `chat exchange ${p.trajectory_id}, ${when(p.promoted_at, DAY_TIME)}`);
-    const row = el("tr", task.id === editing ? { class: "picked" } : {},
-      el("td", {}, task.id), el("td", {}, task.kind), el("td", { class: "prompt" }, task.prompt),
-      origins ? el("td", { class: "small" }, from.join("; ")) : null);
-    row.onclick = () => { editing = task.id; origin = null; renderTasks(); renderTaskForm(); };
-    return row;
-  }));
+  if (taskInfo.promotions != null) {
+    columns.push({ label: "from", wrap: true,
+      get: (task) => promotedFrom(task.id).map((p) => `chat exchange ${p.trajectory_id}`).join("; ") });
+  }
+  table($("tasks-table"), columns, taskInfo.tasks, taskState, { key: (task) => task.id, onPick: (task) => pickTask(task.id) });
 }
 
 // The form for one task: the one being edited, a draft made from a chat
 // exchange, or an empty one.
 function renderTaskForm(draft = null) {
+  const editing = taskState.open;
   const task = draft ?? taskInfo.tasks.find((each) => each.id === editing) ?? {};
   const field = (name, attrs = {}) => {
     const input = el(attrs.rows ? "textarea" : "input", { id: "task-" + name, ...attrs });
@@ -78,7 +79,7 @@ function renderTaskForm(draft = null) {
       "saved to the repo; that it began as a conversation is noted in the private data folder.") : null,
     came.length ? el("p", { class: "hint" }, "Began as " + came.map((p) => `chat exchange ${p.trajectory_id}`).join(", ") + ".") : null,
     el("label", { for: "task-id" }, "ID"), id,
-    editing ? el("p", { class: "hint" }, "Labels and saved runs name a task by its id, so it cannot be changed.") : null,
+    editing ? el("p", { class: "hint" }, "Saved runs name a task by its id, so it cannot be changed.") : null,
     el("label", { for: "task-prompt" }, "PROMPT"), prompt,
     el("p", { class: "hint" }, "The user's words, and the only thing the model sees."),
     el("label", { for: "task-notes" }, "NOTES"), notes,
@@ -86,6 +87,7 @@ function renderTaskForm(draft = null) {
     el("label", { for: "task-user_context" }, "USER CONTEXT (OPTIONAL)"), context,
     el("p", { class: "hint" }, "What this user knows but hasn't said: the stand-in user answers follow-up questions from it."),
     el("label", { for: "task-expect" }, "EXPECT (OPTIONAL, AS JSON)"), expect,
+    task.expect ? el("p", { class: "hint" }, "As it stands: " + expectText(task.expect) + ".") : null,
     el("p", { class: "hint" }, "What a run is held to, and so which failure modes are looked for in it: " +
       '{"tool": "required", "resolves": ["sherman-island"], "covers": {"day": 1, "from": "08:00", "to": "11:00"}}. ' +
       'resolves takes spot slugs, positions as {"lat": .., "lon": ..}, or "none" for a place that does not exist; ' +
@@ -107,11 +109,8 @@ function renderTaskForm(draft = null) {
       const saved = editing
         ? await sendJSON("PUT", "api/tasks/" + encodeURIComponent(editing), { task: fields })
         : await sendJSON("POST", "api/tasks", origin ? { task: fields, from: origin } : { task: fields });
-      editing = saved.task.id;
-      origin = null;
       await loadTasks();
-      renderTasks();
-      renderTaskForm();
+      pickTask(saved.task.id);
     } catch (error) {
       problem.textContent = error.message;
       save.disabled = false;
@@ -121,8 +120,7 @@ function renderTaskForm(draft = null) {
 }
 
 // On a chat exchange: the task it became, or the way to make it one.
-function promotionControl(r, c) {
-  if (r.task.source !== "chat" && !r.task.session) return null;
+function promotionControl(r, c, file) {
   const became = promotedTo(r.trajectory_id);
   if (became.length) return el("span", { class: "became" }, "became task " + became.map((p) => p.task_id).join(", "));
   const make = el("button", { type: "button", title: "Open the task form filled in from this conversation" }, "Make a task");
@@ -130,9 +128,8 @@ function promotionControl(r, c) {
     // What the person said, in order: the first message is the prompt, and
     // what they added afterwards is offered as what the user knows.
     const said = c.exchanges.flatMap((each) => each.steps.filter((s) => s.type === "user" && !s.simulated).map((s) => s.text));
-    editing = null;
-    origin = { source, run: $("file").value, trajectory_id: r.trajectory_id };
-    openTasks({ prompt: said[0] ?? "", user_context: said.slice(1).join("\n") }).catch(failed);
+    origin = { source: "chat", run: file, trajectory_id: r.trajectory_id };
+    show("tasks", {}, { prompt: said[0] ?? "", user_context: said.slice(1).join("\n") });
   };
   return make;
 }

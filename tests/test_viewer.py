@@ -5,13 +5,9 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
-from evals.agent.labels import CATEGORIES, VERDICTS
+from evals.agent.grade import FAILURE_MODES
 from evals.agent.store import open_store
 from evals.agent.viewer import STATIC, create_app, parse_args
-
-
-def label(trajectory_id, verdict="good", categories=()):
-    return {"trajectory_id": trajectory_id, "task_id": "a", "verdict": verdict, "categories": list(categories), "note": ""}
 
 
 @pytest.fixture
@@ -30,7 +26,6 @@ def store(folders):
     return open_store(
         data=folders / "data",
         runs=[folders / "runs", folders / "graded"],
-        labels=folders / "labels.jsonl",
         tasks=folders / "tasks.jsonl",
     )
 
@@ -44,7 +39,7 @@ def test_the_page_and_its_files_are_served(http):
     page = http.get("/")
 
     assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
-    assert "<title>Agent runs</title>" in page.text
+    assert "<title>Wind agent evals</title>" in page.text
     for name in sorted(path.name for path in STATIC.iterdir() if path.suffix in (".js", ".css")):
         assert f"static/{name}" in page.text, f"{name} is not loaded by the page"
         assert http.get(f"/static/{name}").status_code == 200
@@ -76,13 +71,9 @@ def test_what_is_not_there_is_a_404(http, address):
 
 def test_the_two_sources_are_kept_apart(http, folders):
     (folders / "data" / "latest" / "chat.jsonl").write_text(json.dumps({"task_id": "s1"}) + "\n")
-    (folders / "data" / "chat-labels.jsonl").write_text(json.dumps(label("chat-1")) + "\n")
-    (folders / "labels.jsonl").write_text(json.dumps(label("eval-1")) + "\n")
 
     assert [run["name"] for run in http.get("/api/chat/runs").json()] == ["chat.jsonl"]
     assert "chat.jsonl" not in [run["name"] for run in http.get("/api/eval/runs").json()]
-    assert [each["trajectory_id"] for each in http.get("/api/chat/labels").json()["labels"]] == ["chat-1"]
-    assert [each["trajectory_id"] for each in http.get("/api/eval/labels").json()["labels"]] == ["eval-1"]
 
 
 def test_sources_say_where_they_read_from_and_whether_it_is_there(http, folders):
@@ -93,22 +84,8 @@ def test_sources_say_where_they_read_from_and_whether_it_is_there(http, folders)
     assert (chat["name"], chat["traffic"]) == ("chat", str(folders / "data" / "latest" / "traffic.db"))
 
 
-def test_labels_come_with_their_tally_and_what_the_words_mean(http, folders):
-    lines = [label("one", "bad", ["no_tool"]), label("two", "good", ["bad_arguments"]), label("one", "good")]
-    (folders / "labels.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
-
-    body = http.get("/api/eval/labels").json()
-
-    assert body["labels"] == lines
-    assert (body["verdicts"], body["categories"]) == (VERDICTS, CATEGORIES)
-    # "one" was read twice; its later label is the one that counts.
-    assert body["tally"] == {
-        "labeled": 2, "verdicts": {"good": 2}, "categories": {"bad_arguments": 1}, "harmless": {"bad_arguments": 1},
-    }
-
-
-def test_no_labels_file_is_no_labels(http):
-    assert http.get("/api/eval/labels").json()["labels"] == []
+def test_the_failure_modes_come_with_what_each_means(http):
+    assert http.get("/api/failure-modes").json() == FAILURE_MODES
 
 
 @pytest.fixture
@@ -121,68 +98,9 @@ def graded(folders):
     return path.name
 
 
-def test_a_label_is_saved_to_its_own_sources_file_and_counted(http, folders, graded):
-    (folders / "data" / "latest" / "chat.jsonl").write_text(json.dumps({"trajectory_id": "c1", "task_id": "s1"}) + "\n")
-
-    reply = http.post("/api/eval/labels", json={
-        "run": graded, "trajectory_id": "one", "verdict": "bad", "categories": ["no_tool"], "note": "guessed"})
-    chat = http.post("/api/chat/labels", json={"run": "chat.jsonl", "trajectory_id": "c1", "verdict": "good"})
-
-    assert (reply.status_code, chat.status_code) == (201, 201)
-    assert reply.json()["label"]["task_id"] == "crissy-now"
-    assert reply.json()["tally"] == {"labeled": 1, "verdicts": {"bad": 1}, "categories": {"no_tool": 1}, "harmless": {}}
-    [saved] = [json.loads(line) for line in (folders / "labels.jsonl").read_text().splitlines()]
-    assert (saved["trajectory_id"], saved["verdict"], saved["note"], saved["run"]) == ("one", "bad", "guessed", graded)
-    # A chat label goes with the private data, never into the repo's labels.
-    [private] = [json.loads(line) for line in (folders / "data" / "chat-labels.jsonl").read_text().splitlines()]
-    assert private["trajectory_id"] == "c1"
-    assert http.get("/api/eval/labels").json()["labels"] == [saved]
-
-
-def test_a_label_records_what_the_reader_struck_from_what_was_found(http, folders, graded):
-    reply = http.post("/api/eval/labels", json={
-        "run": graded, "trajectory_id": "one", "verdict": "good", "categories": ["bad_verdict"], "rejected": ["wrong_window"]})
-
-    assert reply.status_code == 201
-    assert (reply.json()["label"]["categories"], reply.json()["label"]["rejected"]) == (["bad_verdict"], ["wrong_window"])
-    assert http.get("/api/eval/labels").json()["human_only"] == ["bad_verdict", "ignored_user", "other"]
-
-
-def test_labelling_again_supersedes_and_the_tally_follows(http, graded):
-    http.post("/api/eval/labels", json={"run": graded, "trajectory_id": "one", "verdict": "bad", "categories": ["no_tool"]})
-    reply = http.post("/api/eval/labels", json={"run": graded, "trajectory_id": "one", "verdict": "good", "categories": ["no_tool"]})
-
-    assert len(http.get("/api/eval/labels").json()["labels"]) == 2
-    assert reply.json()["tally"] == {"labeled": 1, "verdicts": {"good": 1}, "categories": {"no_tool": 1}, "harmless": {"no_tool": 1}}
-
-
-@pytest.mark.parametrize(
-    "body, problem",
-    [
-        ({"verdict": "bad", "categories": []}, "at least one failure mode"),
-        ({"verdict": "good", "categories": ["invented"]}, "no such failure mode"),
-        ({"verdict": "good", "trajectory_id": "nine"}, "no trajectory nine"),
-        ({"verdict": "good", "extra": 1}, "unknown field extra"),
-        ({}, "missing verdict"),
-    ],
-)
-def test_a_label_that_makes_no_sense_is_a_400_that_says_why(http, folders, graded, body, problem):
-    reply = http.post("/api/eval/labels", json={"run": graded, "trajectory_id": "one", **body})
-
-    assert reply.status_code == 400 and problem in reply.json()["error"]
-    assert not (folders / "labels.jsonl").exists()
-
-
-def test_a_change_is_only_taken_as_json(http, folders, graded):
-    """So another site's form cannot label a run on someone's behalf."""
-    fields = {"run": graded, "trajectory_id": "one", "verdict": "good"}
-
-    as_form = http.post("/api/eval/labels", data=fields)
-    as_text = http.post("/api/eval/labels", content=json.dumps(fields), headers={"content-type": "text/plain"})
-    not_an_object = http.post("/api/eval/labels", json=[fields])
-
-    assert (as_form.status_code, as_text.status_code, not_an_object.status_code) == (415, 415, 400)
-    assert not (folders / "labels.jsonl").exists()
+@pytest.mark.parametrize("address", ["/api/eval/labels", "/api/eval/baseline"])
+def test_runs_are_only_read_never_labelled_or_made_a_baseline(http, graded, address):
+    assert http.post(address, json={"run": graded, "trajectory_id": "one", "verdict": "good"}).status_code == 404
 
 
 def test_a_tool_calls_traffic_rows_are_served_and_say_how_they_were_found(http, folders):
@@ -245,31 +163,9 @@ def test_a_run_is_served_with_what_was_looked_for_in_it_and_what_was_found(http,
     assert {finding["failure"]: finding["found"] for finding in served["findings"]} == {
         "no_tool": False, "wrong_window": True, "fabricated_number": True, "bad_arguments": False}
     assert served["kind"] == "no spot named, at a time"
+    assert served["expect"] == {"tool": "required", "covers": {"day": 0, "from": "18:00", "to": "18:00"}}
     # What was found is a reading of the run: the file is left as the run wrote it.
     assert json.loads(path.read_text()) == record
-
-
-def test_a_run_is_made_the_baseline_and_listed_as_it(http, folders, graded):
-    reply = http.post("/api/eval/baseline", json={"run": graded})
-
-    assert reply.status_code == 200 and reply.json()["baseline"]["copied_from"] == graded
-    assert (folders / "graded" / "baseline.jsonl").read_text() == (folders / "graded" / graded).read_text()
-    listed = {run["name"]: run["baseline"] for run in http.get("/api/eval/runs").json()}
-    assert listed["baseline.jsonl"] is True and listed[graded] is False
-    assert [each["trajectory_id"] for each in http.get("/api/eval/runs/baseline.jsonl").json()] == ["one", "two"]
-
-
-@pytest.mark.parametrize("address, body, status", [
-    ("/api/eval/baseline", {"run": "nope.jsonl"}, 400),
-    ("/api/eval/baseline", {"file": "x"}, 400),
-    ("/api/chat/baseline", {"run": "chat.jsonl"}, 400),
-])
-def test_a_baseline_that_cannot_be_made_is_refused(http, folders, address, body, status):
-    reply = http.post(address, json=body)
-
-    assert reply.status_code == status and reply.json()["error"]
-    assert not (folders / "graded" / "baseline.jsonl").exists()
-    assert http.post("/api/eval/baseline", data={"run": "x"}).status_code == 415
 
 
 # --- Tasks -------------------------------------------------------------------
@@ -376,7 +272,7 @@ def test_the_page_asks_for_everything_by_relative_address():
 
 def test_it_reads_the_default_store_unless_told_otherwise(tmp_path):
     args = parse_args([])
-    assert (args.port, args.data, args.runs, args.labels, args.tasks, args.no_browser) == (8765, None, None, None, None, False)
+    assert (args.port, args.data, args.runs, args.tasks, args.no_browser) == (8765, None, None, None, False)
 
     args = parse_args(["--port", "0", "--runs", str(tmp_path), "--data", str(tmp_path), "--no-browser"])
     assert (args.port, args.runs, args.data, args.no_browser) == (0, [tmp_path], tmp_path, True)

@@ -1,4 +1,4 @@
-"""A local web page for reading saved runs and the chat log.
+"""A local web page for the task set, saved eval runs and the chat log.
 
     .venv/bin/python -m evals.agent.viewer              # opens http://127.0.0.1:8765
     .venv/bin/python -m evals.agent.viewer --port 9000
@@ -6,38 +6,27 @@
     .venv/bin/python -m evals.agent.viewer --no-browser # print the address only
     .venv/bin/python -m evals.agent.viewer --data ~/somewhere-else
 
-Pick a run file, filter the table by kind of question, verdict, stop reason or task,
-and click a row to read that trajectory: each turn in order, with tool calls
-and their results, what each model call cost in time and retries, the
-recording it was graded against, and any label a person gave it. Press L on
-one row and R on another, from the same file or two different ones, then
-Compare to read them side by side.
+It has three views.
 
-It reads what `store.py` keeps: the harness's runs and labels from this
-folder, and the chat log from the snapshot folder `scripts/pull_logs.py`
-writes (--data, or WIND_DATA, or ~/wind-data). --runs, --labels and --tasks
-point the first of those somewhere else, for looking at a copy.
+Tasks is the eval set: every task with what it expects, and a form to add one
+or edit one, checked by the rules that read the file.
 
-Each tool call in a chat exchange opens onto what the traffic log holds for
-it: how each spot resolved, and every outbound request the tool made. The row
-is the one the exchange recorded, or for older exchanges a best guess, marked
-as one.
+Eval runs is what happened when the set was run. Pick a run, newest first, and
+it is summed up -- how many runs, how many came through clean, how often each
+failure mode was found, how they stopped, what they cost -- above a row per
+run: the task, what it expected, the failure modes found, and how it went.
+Click a row to read that trajectory: what was looked for in it and why it was
+or was not found, then each turn in order with its tool calls and results.
 
-The task set is listed, added to and edited here too, by the rules that read
-it. A chat exchange can be made into a task: the form opens filled in from
-the conversation, to be reworded, and what is saved to the repo is the task
-alone. That it came from a conversation is noted in promotions.jsonl, in the
-private data folder.
+Chat log is what real people asked, read a conversation at a time from the
+snapshot folder `scripts/pull_logs.py` writes (--data, or WIND_DATA, or
+~/wind-data). Each tool call opens onto what the traffic log holds for it: how
+each spot resolved, and every outbound request the tool made. An exchange can
+be made into a task: the form opens filled in from the conversation, to be
+reworded, and what is saved to the repo is the task alone. That it came from a
+conversation is noted in promotions.jsonl, in the private data folder.
 
-An eval run can be read against the baseline, a run kept as the one to
-beat: each task under each recording is paired with its counterpart there, and
-what moved between the two is marked -- how it ended, what it asked the tool,
-which hours came back, the verdict if both were labelled. Any run can be made
-the new baseline.
-
-A run or a chat exchange is labelled where it is read: a verdict, the
-failure modes that apply, a note. Labels are appended to the source's own file,
-so chat labels stay with the private data and never reach labels.jsonl.
+--runs and --tasks point the eval side somewhere else, for looking at a copy.
 
 It listens on this machine only and has no login, so it answers only requests
 addressed to localhost, and takes changes only as JSON, which a form on
@@ -45,12 +34,10 @@ another site cannot send. The page is a few static files with no build step,
 and everything it shows comes from the routes under /api/:
 
     GET  /api/sources                   which sources there are, and where they read from
+    GET  /api/failure-modes             the failure modes a run is checked for, and what each means
     GET  /api/<source>/runs             each run file, newest first, with what's in it
-    GET  /api/<source>/runs/<name>      every trajectory in that file, as a JSON array, each with the
-                                        failure modes grade.py looked for in it and which it found
-    GET  /api/<source>/labels           every label, the tally, and what the words mean
-    POST /api/<source>/labels           label one trajectory
-    POST /api/<source>/baseline         make a run the baseline: {"run": <file>}
+    GET  /api/<source>/runs/<name>      every trajectory in that file, as a JSON array, each with what its
+                                        task expects and the failure modes grade.py looked for and found
     GET  /api/<source>/traffic          the traffic log's rows for one tool call:
                                         ?run=<file>&trajectory_id=<id>&step=<index of the tool result>
     GET  /api/tasks                     the task set, and which tasks began as chat exchanges
@@ -74,9 +61,8 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from evals.agent import labels as labeling
 from evals.agent import tasks as tasking
-from evals.agent.grade import grade, kind
+from evals.agent.grade import FAILURE_MODES, grade, kind
 from evals.agent.store import Rejected, Source, Store, add_promotion, open_store, read_promotions, read_tasks, save_task
 
 STATIC = pathlib.Path(__file__).with_name("static")
@@ -87,18 +73,6 @@ HOST = "127.0.0.1"
 # name any other host are refused, which is what stops a hostile page from
 # pointing a name of its own at this address and reading the answers.
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
-
-
-def labels_of(source: Source) -> dict:
-    """Every label, how they add up, and what the verdicts and categories
-    mean, so the page can explain a label without its own copy of the list."""
-    return {
-        "labels": source.read_labels(),
-        "tally": source.tally(),
-        "verdicts": labeling.VERDICTS,
-        "categories": labeling.CATEGORIES,
-        "human_only": list(labeling.HUMAN_ONLY),
-    }
 
 
 class FreshStaticFiles(StaticFiles):
@@ -155,7 +129,6 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
                     "name": source.name,
                     "available": source.available(),
                     "folders": [str(folder) for folder in source.run_dirs],
-                    "labels": str(source.labels),
                     "traffic": str(source.traffic) if source.traffic else None,
                 }
                 for source in store.sources
@@ -185,35 +158,12 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
             if isinstance(record.get("steps"), list):
                 expected = expect.get(record.get("task_id"))
                 record["findings"] = grade(record, expected)
+                record["expect"] = expected
                 record["kind"] = kind(expected) if record.get("task_id") in expect else None
         return JSONResponse(records)
 
-    async def labels(request: Request) -> Response:
-        return JSONResponse(labels_of(source_of(request)))
-
-    async def add_label(request: Request) -> Response:
-        source = source_of(request)
-        body = await json_body(request)
-        if unknown := body.keys() - {"run", "trajectory_id", "verdict", "categories", "rejected", "note"}:
-            raise Rejected(f"unknown field {', '.join(sorted(unknown))}")
-        if missing := {"run", "trajectory_id", "verdict"} - body.keys():
-            raise Rejected(f"missing {', '.join(sorted(missing))}")
-        label = source.add_label(
-            run=str(body["run"]),
-            trajectory_id=str(body["trajectory_id"]),
-            verdict=body["verdict"],
-            categories=body.get("categories", []),
-            rejected=body.get("rejected", []),
-            note=body.get("note", ""),
-        )
-        return JSONResponse({"label": label, "tally": source.tally()}, status_code=201)
-
-    async def set_baseline(request: Request) -> Response:
-        source = source_of(request)
-        body = await json_body(request)
-        if body.keys() != {"run"}:
-            raise Rejected("name the run to make the baseline, as {\"run\": ...}")
-        return JSONResponse({"baseline": source.set_baseline(str(body["run"]))})
+    async def failure_modes(request: Request) -> Response:
+        return JSONResponse(FAILURE_MODES)
 
     async def traffic(request: Request) -> Response:
         source = source_of(request)
@@ -287,14 +237,12 @@ def create_app(store: Store, *, hosts: list[str] = LOCAL_HOSTS) -> Starlette:
         routes=[
             Route("/", page),
             Route("/api/sources", sources),
+            Route("/api/failure-modes", failure_modes),
             Route("/api/tasks", tasks, methods=["GET"]),
             Route("/api/tasks", add_task, methods=["POST"]),
             Route("/api/tasks/{id}", replace_task, methods=["PUT"]),
             Route("/api/{source}/runs", runs),
             Route("/api/{source}/runs/{name}", run),
-            Route("/api/{source}/labels", labels, methods=["GET"]),
-            Route("/api/{source}/labels", add_label, methods=["POST"]),
-            Route("/api/{source}/baseline", set_baseline, methods=["POST"]),
             Route("/api/{source}/traffic", traffic),
             Mount("/static", FreshStaticFiles(directory=STATIC)),
         ],
@@ -312,9 +260,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="the folder of pulled snapshots, for the chat log (default: WIND_DATA, or ~/wind-data)",
     )
     parser.add_argument(
-        "--runs", type=pathlib.Path, nargs="+", help="directories of eval run files (default: runs/ and graded/)"
+        "--runs", type=pathlib.Path, nargs="+", help="directories of eval run files (default: runs/)"
     )
-    parser.add_argument("--labels", type=pathlib.Path, help="the eval labels file (default: labels.jsonl)")
     parser.add_argument("--tasks", type=pathlib.Path, help="the task set (default: tasks.jsonl)")
     parser.add_argument("--no-browser", action="store_true", help="don't open the page in a browser")
     return parser.parse_args(argv)
@@ -322,7 +269,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    store = open_store(data=args.data, runs=args.runs, labels=args.labels, tasks=args.tasks)
+    store = open_store(data=args.data, runs=args.runs, tasks=args.tasks)
 
     # Bound here rather than by the server, so the port is known before it
     # starts and a port in use is a sentence instead of a traceback.

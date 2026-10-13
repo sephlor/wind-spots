@@ -1,181 +1,179 @@
-// The run viewer: the table of runs in a file, its filters and its totals.
+// The viewer: one eval run -- what it was, how it came out, and a row for each task it ran.
 // Plain scripts loaded in order by index.html; they share one global scope.
 
-const calls = (r) => r.steps.filter((s) => s.type === "model").reduce((n, s) => n + s.tool_calls.length, 0);
+let evalRuns = [];
+let evalRecords = [];
+const evalState = { sort: null, dir: 1, open: null };
 
-// Older run files carry none of these, so each one is read as "nothing recorded".
-const waiting = (r) => r.waiting ?? {};
-const recording = (r) => (r.forecasts ?? {}).name ?? null;
-const shortName = (name) => name.replace(/^\d{4}-\d{2}-\d{2}-/, "");
-const weather = (r) => (recording(r) ? shortName(recording(r)) : "live");
+// How a run file reads in the list: when, on what, how much, and what did not finish.
+function runTitle(run) {
+  if (run.unreadable) return `${run.name} (unreadable)`;
+  const parts = [when(run.started_at, DAY_TIME), run.models.join(", "),
+    plural(run.tasks, "task"), plural(run.runs, "run")];
+  for (const [stop, n] of Object.entries(run.stops)) if (stop !== "final_answer") parts.push(`${n} ${stop}`);
+  parts.push(run.name);
+  return parts.join(" · ");
+}
 
-// Labels are kept apart from the runs, one line per trajectory a person has
-// read. A trajectory read twice keeps both; the later one is its verdict.
-let labelInfo = { labels: [], verdicts: {}, categories: {} };
-let labelsFor = {};
-const labelsOf = (r) => labelsFor[r.trajectory_id] ?? [];
-const verdictOf = (r) => (labelsOf(r).length ? labelsOf(r).at(-1).verdict : "-");
+async function openEval(params = {}) {
+  source = "eval";
+  evalRuns = await getJSON(api("runs"));
+  $("eval-run").replaceChildren(...evalRuns.map((run) => el("option", { value: run.name }, runTitle(run))));
+  if (!evalRuns.length) {
+    $("eval-summary").replaceChildren(el("p", { class: "small" },
+      "No eval runs yet. Make one with: .venv/bin/python -m evals.agent.run"));
+    $("eval-table").replaceChildren();
+    $("eval-detail").replaceChildren();
+    return;
+  }
+  const name = evalRuns.some((run) => run.name === params.run) ? params.run : evalRuns[0].name;
+  $("eval-run").value = name;
+  await loadEvalRun(name, params.open ?? null);
+}
 
-// What went wrong in a run. The server looks for the failure modes a program
-// can find and sends what it looked for with each run; a label confirms those,
-// strikes the ones that are not really there, and adds what only a reader
-// sees. A run's failures are what was found and not struck, plus what the
-// person reading it gave.
-const findingsOf = (r) => r.findings ?? [];
-const foundOf = (r) => findingsOf(r).filter((finding) => finding.found).map((finding) => finding.failure);
-const rejectedOf = (r) => (labelsOf(r).length ? labelsOf(r).at(-1).rejected ?? [] : []);
-const failuresOf = (r) => [...new Set([
-  ...foundOf(r).filter((failure) => !rejectedOf(r).includes(failure)),
-  ...(labelsOf(r).length ? labelsOf(r).at(-1).categories ?? [] : []),
-])];
-const failureText = (r) => (failuresOf(r).length ? failuresOf(r).join(", ")
-  : findingsOf(r).length || labelsOf(r).length ? "none" : "-");
+async function loadEvalRun(name, open = null) {
+  evalRecords = await getJSON(api("runs/" + encodeURIComponent(name)));
+  evalState.open = evalRecords.some((r) => r.trajectory_id === open) ? open : null;
+  const modes = [...new Set(evalRecords.flatMap(failuresOf))].sort();
+  $("eval-failure").replaceChildren(
+    el("option", { value: "" }, "every run"),
+    el("option", { value: "any" }, "with a failure"),
+    el("option", { value: "clean" }, "clean"),
+    ...modes.map((mode) => el("option", { value: mode }, mode)));
+  renderEvalSummary();
+  renderEval();
+}
 
-// A column with `show` appears only when the open file has something to put in it.
-const COLUMNS = [
-  { key: "task", label: "task", get: (r) => r.task_id, wrap: true },
-  { key: "sample", label: "#", get: (r) => r.sample ?? 1, num: true },
-  { key: "msg", label: "msg", get: (r) => r.task.message ?? 0, num: true,
-    show: (rs) => rs.some((r) => r.task.message != null) },
-  { key: "weather", label: "weather", get: weather, wrap: true, show: (rs) => rs.some(recording) },
-  { key: "kind", label: "kind", get: (r) => r.kind ?? "-", wrap: true, show: (rs) => rs.some((r) => r.kind) },
-  { key: "verdict", label: "verdict", get: verdictOf },
-  { key: "failures", label: "failures", get: failureText, wrap: true },
-  { key: "stop", label: "stop", get: (r) => r.stop_reason ?? "-" },
-  { key: "calls", label: "calls", get: calls, num: true },
-  { key: "retries", label: "retries", get: (r) => waiting(r).retries ?? 0, num: true,
-    show: (rs) => rs.some((r) => r.waiting) },
-  { key: "wait", label: "wait s", get: (r) => (waiting(r).waited_ms ?? 0) / 1000, num: true,
-    fmt: (v) => v.toFixed(0), show: (rs) => rs.some((r) => r.waiting) },
-  { key: "in", label: "in", get: (r) => r.usage.input_tokens, num: true },
-  { key: "out", label: "out", get: (r) => r.usage.output_tokens, num: true },
-  { key: "sec", label: "sec", get: (r) => (r.duration_ms ?? 0) / 1000, num: true, fmt: (v) => v.toFixed(1) },
+const finished = (r) => r.stop_reason === "final_answer";
+const share = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : "-");
+
+function tile(value, label, tone = "") {
+  return el("div", { class: "tile " + tone }, el("strong", {}, value), el("span", {}, label));
+}
+
+// The whole run in a few numbers, then each failure mode with how often it
+// was found and in which tasks, then what the run was and what it cost.
+function renderEvalSummary() {
+  const rs = evalRecords;
+  const run = evalRuns.find((each) => each.name === $("eval-run").value) ?? {};
+  // A run nothing was looked for in -- one that never got an answer out of
+  // the model, say -- is neither clean nor failing.
+  const graded = rs.filter((r) => findingsOf(r).length);
+  const failing = graded.filter((r) => failuresOf(r).length);
+  const clean = graded.length - failing.length;
+  const unfinished = rs.filter((r) => !finished(r));
+  const expecting = new Set(rs.filter((r) => r.expect).map((r) => r.task_id));
+  const tasks = new Set(rs.map((r) => r.task_id));
+
+  const modes = new Map();
+  for (const r of rs) {
+    for (const finding of findingsOf(r)) {
+      const mode = modes.get(finding.failure) ?? { looked: 0, found: 0, tasks: new Set() };
+      mode.looked += 1;
+      if (finding.found) { mode.found += 1; mode.tasks.add(r.task_id); }
+      modes.set(finding.failure, mode);
+    }
+  }
+  const found = [...modes].filter(([, mode]) => mode.found).sort((a, b) => b[1].found - a[1].found);
+  const stops = Object.entries(run.stops ?? {}).map(([stop, n]) => `${n} ${stop}`).join(", ");
+  const prompts = [...new Set(rs.map((r) => r.system_prompt).filter(Boolean))];
+
+  $("eval-summary").replaceChildren(
+    el("div", { class: "tiles" },
+      tile(rs.length, rs.length === 1 ? "run" : "runs"),
+      tile(tasks.size, `tasks, ${expecting.size} with expectations`),
+      tile(clean, `clean (${share(clean, graded.length)} of ${graded.length} checked)`, "ok"),
+      tile(failing.length, "with a failure mode found", failing.length ? "bad" : ""),
+      tile(unfinished.length, "did not end in an answer", unfinished.length ? "warn" : "")),
+    found.length
+      ? el("table", { class: "plain" },
+        el("thead", {}, el("tr", {}, ["failure mode", "runs", "of", "tasks", "what it means"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, found.map(([name, mode]) => el("tr", {},
+          el("td", {}, el("span", { class: "chip fail" }, name)),
+          el("td", { class: "num" }, mode.found), el("td", { class: "num" }, mode.looked),
+          el("td", {}, [...mode.tasks].sort().join(", ")),
+          el("td", { class: "small" }, failureModes[name] ?? "")))))
+      : el("p", { class: "small" }, rs.some((r) => findingsOf(r).length)
+        ? "No failure mode was found in any run." : "Nothing was looked for in these runs."),
+    el("details", { class: "meta" }, el("summary", { class: "small" }, "About this run"),
+      facts([
+        ["file", `${run.folder ?? ""}/${run.name ?? ""}`],
+        ["started", run.started_at ? `${when(run.started_at, DAY_TIME)} to ${when(run.last_started_at, DAY_TIME)}` : null],
+        ["model", (run.models ?? []).join(", ")],
+        ["recordings", (run.recordings ?? []).join(", ") || "live"],
+        ["samples", run.samples > 1 ? `${run.samples} of each task` : null],
+        ["stops", stops],
+        ["tool calls", sum(rs, calls)],
+        ["tokens", `${sum(rs, (r) => r.usage.input_tokens)} in / ${sum(rs, (r) => r.usage.output_tokens)} out`],
+        ["time", seconds(sum(rs, (r) => r.duration_ms))],
+        ["retries", run.retries ? retryCount(run.retries) : null],
+      ]),
+      prompts.map((prompt) => el("details", {}, el("summary", { class: "small" }, "system prompt"), el("pre", {}, prompt)))));
+}
+
+const EVAL_COLUMNS = [
+  { label: "task", get: (r) => r.task_id },
+  { label: "#", get: (r) => r.sample ?? 1, num: true },
+  { label: "recording", get: weather },
+  { label: "expects", get: (r) => expectText(r.expect), wrap: true },
+  { label: "failure modes found", get: (r) => failuresOf(r).join(", "), render: failureChips, wrap: true },
+  { label: "stop", get: (r) => r.stop_reason ?? "-", render: (r) => el("span", { class: "stop " + r.stop_reason }, r.stop_reason ?? "-") },
+  { label: "calls", get: calls, num: true },
+  { label: "in", get: (r) => r.usage.input_tokens, num: true },
+  { label: "out", get: (r) => r.usage.output_tokens, num: true },
+  { label: "sec", get: (r) => (r.duration_ms ?? 0) / 1000, num: true, fmt: (v) => v.toFixed(1) },
 ];
 
-let files = [];
-let records = [];
-// A run is kept with the file it came from, so the two sides of a comparison
-// can come from different run files.
-let reading = null;                        // the run shown on its own
-const sides = { left: null, right: null }; // the runs set up to compare
-let comparing = false;                     // showing the two sides instead of `reading`
-const SIDES = ["left", "right"];
-const SIDE_NAME = { left: "Left", right: "Right" };
-const SIDE_KEY = { left: "L", right: "R" };
-const loaded = {};
-let sort = { key: null, dir: 1 };
-const columns = () => COLUMNS.filter((c) => !c.show || c.show(records));
-
-// A filter with nothing to choose between is hidden rather than left to do nothing.
-function fillOptions(select, values, { text = (value) => value, atLeast = 1 } = {}) {
-  const keep = select.value;
-  const distinct = [...new Set(values)].sort();
-  select.replaceChildren(select.options[0]);
-  for (const value of distinct) select.append(el("option", { value }, text(value)));
-  select.value = values.includes(keep) ? keep : "";
-  select.hidden = distinct.length < atLeast;
+function evalMatches(r) {
+  const want = $("eval-failure").value;
+  if (want === "any" && !failuresOf(r).length) return false;
+  if (want === "clean" && failuresOf(r).length) return false;
+  if (want && want !== "any" && want !== "clean" && !failuresOf(r).includes(want)) return false;
+  const q = $("eval-search").value.trim().toLowerCase();
+  return !q || JSON.stringify([r.task_id, r.task, r.final_answer]).toLowerCase().includes(q);
 }
 
-function matches(r) {
-  const text = $("search").value.trim().toLowerCase();
-  if ($("kind").value && (r.kind ?? "-") !== $("kind").value) return false;
-  if ($("stop").value && (r.stop_reason ?? "-") !== $("stop").value) return false;
-  if ($("weather").value && weather(r) !== $("weather").value) return false;
-  if ($("verdict").value && verdictOf(r) !== $("verdict").value) return false;
-  if ($("failure").value && !failuresOf(r).includes($("failure").value)) return false;
-  if (!text) return true;
-  const notes = labelsOf(r).map((label) => label.note);
-  const haystack = [r.task_id, r.final_answer, ...r.steps.map((s) => s.text), ...notes].join("\n").toLowerCase();
-  return haystack.includes(text);
+function renderEval() {
+  const shown = evalRecords.filter(evalMatches);
+  $("eval-shown").textContent = shown.length === evalRecords.length ? "" : `${shown.length} of ${evalRecords.length} shown`;
+  table($("eval-table"), EVAL_COLUMNS, shown, evalState, {
+    key: (r) => r.trajectory_id,
+    onPick: (r) => { evalState.open = r.trajectory_id; renderEval(); },
+  });
+  const open = evalRecords.find((r) => r.trajectory_id === evalState.open);
+  setHash({ view: "eval", run: $("eval-run").value, open: evalState.open });
+  $("eval-detail").replaceChildren(...(open ? renderRun(open, $("eval-run").value) : []));
 }
 
-function renderTable() {
-  if (chatLog()) return renderConversationTable();
-  if (againstBaseline) return renderPairTable();
-  $("head").replaceChildren(...SIDES.map((side) => el("th", { class: "side", title: `${SIDE_NAME[side]} side of a comparison` }, SIDE_KEY[side])), ...columns().map((c) => {
-    const arrow = sort.key === c.key ? (sort.dir > 0 ? " ▲" : " ▼") : "";
-    const th = el("th", c.num ? { class: "num" } : {}, c.label + arrow);
-    th.onclick = () => { sort = { key: c.key, dir: sort.key === c.key ? -sort.dir : 1 }; renderTable(); };
-    return th;
-  }));
-
-  let shown = records.filter(matches);
-  const col = columns().find((c) => c.key === sort.key);
-  if (col) {
-    shown = [...shown].sort((a, b) => (col.get(a) > col.get(b) ? 1 : col.get(a) < col.get(b) ? -1 : 0) * sort.dir);
-  }
-  $("rows").replaceChildren(...shown.map((r) => {
-    const sideCells = SIDES.map((side) => {
-      const on = isRun(sides[side], r);
-      const button = el("button", { class: "side-btn " + side, "aria-pressed": String(on),
-        title: on ? `Take off the ${side}` : `Put on the ${side} to compare` }, SIDE_KEY[side]);
-      button.onclick = () => setSide(side, r);
-      const cell = el("td", { class: "side" }, button);
-      cell.onclick = (event) => event.stopPropagation();
-      return cell;
-    });
-    let rowClass = "";
-    const onSide = SIDES.find((side) => isRun(sides[side], r));
-    if (comparing && onSide) rowClass = "picked-" + onSide;
-    else if (!comparing && isRun(reading, r)) rowClass = "picked";
-    const row = el("tr", rowClass ? { class: rowClass } : {}, sideCells, columns().map((c) => {
-      const value = c.get(r);
-      const attrs = c.num ? { class: "num" }
-        : c.key === "stop" || c.key === "verdict" ? { class: `${c.key} ${value}` }
-        : c.key === "failures" ? { class: "wrap " + (value === "-" ? "" : failuresOf(r).length ? "fail" : "pass") }
-        : c.wrap ? { class: "wrap" } : {};
-      return el("td", attrs, c.fmt ? c.fmt(value) : value);
-    }));
-    row.onclick = () => view(r);
-    return row;
-  }));
-  $("shown").textContent = shown.length === records.length ? "" : `${shown.length} of ${records.length} shown`;
+// One run of one task: what was asked and expected, what was found, what it
+// was run with, and then the conversation itself.
+function renderRun(r, file) {
+  const task = r.task ?? {};
+  const waiting = r.waiting ?? {};
+  return [
+    el("h2", {}, r.task_id + ((r.sample ?? 1) > 1 ? `  #${r.sample}` : "")),
+    el("h3", {}, "TASK"),
+    facts([["kind", r.kind], ["prompt", task.prompt], ["notes", task.notes], ["user context", task.user_context]]),
+    el("h3", {}, "EXPECTATIONS"),
+    r.expect
+      ? [el("ul", {}, expectParts(r.expect).map((part) => el("li", {}, part))), el("code", {}, JSON.stringify(r.expect))]
+      : el("p", { class: "small" }, "This task expects nothing in particular, so only what any run is checked for was looked for."),
+    renderFindings(r),
+    el("h3", {}, "RUN"),
+    facts([
+      ["model", r.model],
+      ["recording", recording(r) ? `${recording(r)} · ${plural(r.forecasts.spots ?? 0, "spot")}` : "live"],
+      ["started", r.started_at ? when(r.started_at, DAY_TIME) : null],
+      ["model time", waiting.model_ms != null ? seconds(waiting.model_ms) : null],
+      ["trajectory", r.trajectory_id], ["file", file],
+    ]),
+    el("details", {}, el("summary", { class: "small" }, "system prompt"), el("pre", {}, r.system_prompt)),
+    el("h3", {}, "WHAT HAPPENED"),
+    r.steps.map((step, index) => renderStep(step, index, r, file)),
+    renderEnd(r),
+  ].flat(Infinity).filter(Boolean);
 }
 
-function renderTotals() {
-  if (chatLog()) return renderConversationTotals();
-  const stops = {};
-  for (const r of records) stops[r.stop_reason ?? "-"] = (stops[r.stop_reason ?? "-"] ?? 0) + 1;
-  const ended = Object.entries(stops).sort().map(([stop, n]) => `${n} ${stop}`).join(", ");
-  const tokensIn = records.reduce((n, r) => n + r.usage.input_tokens, 0);
-  const tokensOut = records.reduce((n, r) => n + r.usage.output_tokens, 0);
-  const models = [...new Set(records.map((r) => r.model))].join(", ");
-  const parts = [`${records.length} runs: ${ended}`, `${tokensIn} in / ${tokensOut} out tokens`, models];
-  const retries = records.reduce((n, r) => n + (waiting(r).retries ?? 0), 0);
-  const waited = records.reduce((n, r) => n + (waiting(r).waited_ms ?? 0), 0);
-  if (retries || waited) parts.push(`${retryCount(retries)}, ${seconds(waited)} waiting`);
-  const looked = records.filter((r) => findingsOf(r).length || labelsOf(r).length);
-  if (looked.length) parts.push(`a failure found in ${looked.filter((r) => failuresOf(r).length).length} of ${looked.length}`);
-  $("totals").textContent = parts.join("; ");
-}
-
-const when = (iso, options) => new Date(iso).toLocaleString([], options);
-const DAY_TIME = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const retryCount = (n) => `${n} ${n === 1 ? "retry" : "retries"}`;
-const seconds = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
-
-// One line per run file in the dropdown: when it ran, on what, and how much of it.
-function fileLabel(f) {
-  if (f.unreadable) return `${f.name} (can't read it)`;
-  if (f.baseline) return "BASELINE · " + fileLabel({ ...f, baseline: false });
-  if (!f.runs) return `${f.name} (empty)`;
-  const planned = f.tasks * f.samples;
-  const size = f.samples > 1 ? `${plural(f.tasks, "task")} × ${f.samples}` : plural(f.tasks, "task");
-  const count = f.runs < planned ? `${f.runs} of ${planned} runs` : plural(f.runs, "run");
-  const trouble = ["error", "quota", "max_turns"].filter((stop) => f.stops[stop]).map((stop) => `${f.stops[stop]} ${stop}`);
-  return [f.started_at ? when(f.started_at, DAY_TIME) : f.name, f.models.join(", "), size, count, ...trouble].join(" · ");
-}
-
-function renderAbout(f) {
-  const parts = [f.folder ? `${f.folder}/${f.name}` : f.name];
-  if (f.started_at) {
-    const minutes = Math.round((new Date(f.last_started_at) - new Date(f.started_at)) / 60000);
-    parts.push(`started ${when(f.started_at, DAY_TIME)}` + (minutes > 0 ? `, last task started ${minutes} min later` : ""));
-  }
-  if (f.samples > 1) parts.push(`${f.samples} samples of each task`);
-  if (f.runs < f.tasks * f.samples) parts.push("the last pass didn't finish");
-  if (f.recordings && f.recordings.length) parts.push(`replayed ${f.recordings.map(shortName).join(", ")}`);
-  if (f.retries) parts.push(retryCount(f.retries));
-  $("about").textContent = parts.join(" · ");
-}
+$("eval-run").onchange = () => loadEvalRun($("eval-run").value).catch(failed);
+$("eval-failure").onchange = renderEval;
+$("eval-search").oninput = renderEval;

@@ -1,4 +1,4 @@
-"""The data layer: runs, labels, the traffic log behind a call, tasks, promotions."""
+"""The data layer: runs, the traffic log behind a call, tasks, promotions."""
 
 import json
 import pathlib
@@ -18,7 +18,7 @@ def write_runs(path, *records):
 def source(tmp_path):
     for name in ("runs", "graded"):
         (tmp_path / name).mkdir()
-    return Source("eval", (tmp_path / "runs", tmp_path / "graded"), tmp_path / "labels.jsonl")
+    return Source("eval", (tmp_path / "runs", tmp_path / "graded"))
 
 
 # --- Runs --------------------------------------------------------------------
@@ -45,7 +45,6 @@ def test_a_listed_run_says_when_it_ran_on_what_and_how_much(source, tmp_path):
         "folder": "runs",
         "recordings": [],
         "retries": 0,
-        "baseline": False,
     }]
 
 
@@ -66,16 +65,31 @@ def test_a_listed_run_says_what_it_replayed_and_how_often_it_retried(source, tmp
 
 
 def test_run_files_from_both_folders_are_listed_together_newest_first(source, tmp_path):
-    write_runs(tmp_path / "runs" / "20260103T000000Z.jsonl", {"task_id": "new"})
-    write_runs(tmp_path / "graded" / "20260102T000000Z.jsonl", {"task_id": "kept"})
-    write_runs(tmp_path / "runs" / "20260101T000000Z.jsonl", {"task_id": "old"})
+    write_runs(tmp_path / "runs" / "20260103T000000Z.jsonl", {"task_id": "new", "started_at": "2026-01-03T00:00:00+00:00"})
+    write_runs(tmp_path / "graded" / "20260102T000000Z.jsonl", {"task_id": "kept", "started_at": "2026-01-02T00:00:00+00:00"})
+    write_runs(tmp_path / "runs" / "20260101T000000Z.jsonl", {"task_id": "old", "started_at": "2026-01-01T00:00:00+00:00"})
 
     assert [(run["folder"], run["name"]) for run in source.list_runs()] == [
         ("runs", "20260103T000000Z.jsonl"),
         ("graded", "20260102T000000Z.jsonl"),
         ("runs", "20260101T000000Z.jsonl"),
     ]
-    assert source.load_run("20260102T000000Z.jsonl") == [{"task_id": "kept"}]
+    assert source.load_run("20260102T000000Z.jsonl")[0]["task_id"] == "kept"
+
+
+def test_runs_are_ordered_by_when_they_ran_whatever_the_file_is_called(source, tmp_path):
+    write_runs(tmp_path / "runs" / "a-copy.jsonl", {"task_id": "a", "started_at": "2026-01-02T00:00:00+00:00"})
+    write_runs(tmp_path / "runs" / "z-first.jsonl", {"task_id": "a", "started_at": "2026-01-01T00:00:00+00:00"})
+    write_runs(tmp_path / "graded" / "kept.jsonl", {"task_id": "a", "started_at": "2026-01-03T00:00:00+00:00"})
+
+    assert [run["name"] for run in source.list_runs()] == ["kept.jsonl", "a-copy.jsonl", "z-first.jsonl"]
+
+
+def test_a_file_with_no_runs_in_it_is_not_listed(source, tmp_path):
+    (tmp_path / "runs" / "empty.jsonl").write_text("\n")
+    write_runs(tmp_path / "runs" / "run.jsonl", {"task_id": "a"})
+
+    assert [run["name"] for run in source.list_runs()] == ["run.jsonl"]
 
 
 def test_a_file_that_isnt_json_is_listed_as_unreadable(source, tmp_path):
@@ -102,130 +116,6 @@ def test_the_runner_writes_what_the_store_reads(tmp_path):
 
     assert path.parent == tmp_path / "runs" and storing.RUN_NAME.fullmatch(path.name)
     assert storing.read_runs(path) == [saved]
-
-
-# --- The baseline --------------------------------------------------------------
-
-
-@pytest.fixture
-def with_baseline(tmp_path):
-    for name in ("runs", "graded"):
-        (tmp_path / name).mkdir()
-    return Source("eval", (tmp_path / "runs", tmp_path / "graded"), tmp_path / "labels.jsonl",
-                  baseline=tmp_path / "graded" / "baseline.jsonl")
-
-
-def test_a_run_made_the_baseline_is_copied_whole_and_listed_as_the_baseline(with_baseline, tmp_path):
-    run = tmp_path / "runs" / "20260103T000000Z.jsonl"
-    write_runs(run, {"trajectory_id": "one", "task_id": "a"}, {"trajectory_id": "two", "task_id": "b"})
-
-    made = with_baseline.set_baseline(run.name)
-
-    assert (tmp_path / "graded" / "baseline.jsonl").read_text() == run.read_text()
-    assert run.exists()
-    assert (made["name"], made["runs"], made["baseline"], made["copied_from"]) == ("baseline.jsonl", 2, True, run.name)
-    assert {each["name"]: each["baseline"] for each in with_baseline.list_runs()} == {
-        "baseline.jsonl": True, "20260103T000000Z.jsonl": False}
-    # Its trajectories keep their ids, so a label given to the run still finds them.
-    assert with_baseline.find("baseline.jsonl", "two") == {"trajectory_id": "two", "task_id": "b"}
-
-
-def test_a_new_baseline_replaces_the_old_one(with_baseline, tmp_path):
-    write_runs(tmp_path / "runs" / "old.jsonl", {"trajectory_id": "one"})
-    write_runs(tmp_path / "runs" / "new.jsonl", {"trajectory_id": "two"})
-
-    with_baseline.set_baseline("old.jsonl")
-    with_baseline.set_baseline("new.jsonl")
-
-    assert with_baseline.load_run("baseline.jsonl") == [{"trajectory_id": "two"}]
-    assert sorted(path.name for path in (tmp_path / "graded").iterdir()) == ["baseline.jsonl"]
-
-
-@pytest.mark.parametrize("run, problem", [("missing.jsonl", "no run file"), ("../x.jsonl", "no run file"),
-                                          ("baseline.jsonl", "baseline already"), ("empty.jsonl", "holds no runs")])
-def test_what_cannot_be_the_baseline_is_refused(with_baseline, tmp_path, run, problem):
-    write_runs(tmp_path / "runs" / "kept.jsonl", {"trajectory_id": "one"})
-    (tmp_path / "runs" / "empty.jsonl").write_text("\n")
-    with_baseline.set_baseline("kept.jsonl")
-
-    with pytest.raises(Rejected, match=problem):
-        with_baseline.set_baseline(run)
-
-    assert with_baseline.load_run("baseline.jsonl") == [{"trajectory_id": "one"}]
-
-
-def test_only_the_eval_source_keeps_a_baseline(tmp_path):
-    store = open_store(data=tmp_path, runs=[tmp_path / "runs", tmp_path / "graded"])
-
-    assert store.eval.baseline == tmp_path / "graded" / "baseline.jsonl"
-    assert store.chat.baseline is None
-    with pytest.raises(Rejected, match="keeps no baseline"):
-        store.chat.set_baseline("chat.jsonl")
-
-
-# --- Labels ------------------------------------------------------------------
-
-
-@pytest.fixture
-def labelled(source, tmp_path):
-    write_runs(
-        tmp_path / "graded" / "run.jsonl",
-        {"trajectory_id": "one", "task_id": "crissy-now", "sample": 2, "model": "flash",
-         "forecasts": {"name": "2026-07-26-bay-windy-afternoon"}},
-        {"trajectory_id": "two", "task_id": "kite-size"},
-    )
-    return source
-
-
-def test_a_label_is_saved_with_enough_of_the_run_to_be_read_on_its_own(labelled):
-    saved = labelled.add_label(
-        run="run.jsonl", trajectory_id="one", verdict="bad", categories=["no_tool", "wrong_window"], note="  guessed  "
-    )
-
-    assert saved == labelled.read_labels()[0]
-    assert {key: saved[key] for key in saved if key != "labeled_at"} == {
-        "trajectory_id": "one", "task_id": "crissy-now", "verdict": "bad",
-        "categories": ["no_tool", "wrong_window"], "rejected": [], "note": "guessed",
-        "sample": 2, "model": "flash", "forecasts": "2026-07-26-bay-windy-afternoon", "run": "run.jsonl",
-    }
-
-
-def test_a_good_run_can_carry_a_defect_it_got_away_with(labelled):
-    saved = labelled.add_label(run="run.jsonl", trajectory_id="two", verdict="good", categories=["bad_arguments"])
-
-    assert (saved["verdict"], saved["categories"]) == ("good", ["bad_arguments"])
-    assert labelled.tally()["harmless"] == {"bad_arguments": 1}
-
-
-@pytest.mark.parametrize(
-    "given, problem",
-    [
-        ({"verdict": "bad", "categories": []}, "at least one failure mode"),
-        ({"verdict": "fine", "categories": []}, "verdict must be one of"),
-        ({"verdict": "good", "categories": ["no_tool", "made_up"]}, "no such failure mode: made_up"),
-        ({"verdict": "good", "categories": [], "rejected": ["made_up"]}, "rejected must be a list of failure modes"),
-        ({"verdict": "good", "categories": ["no_tool"], "rejected": ["no_tool"]}, "cannot be both given and rejected"),
-        ({"verdict": "good", "categories": "no_tool"}, "list of names"),
-        ({"verdict": "good", "categories": [], "trajectory_id": "nine"}, "no trajectory nine"),
-        ({"verdict": "good", "categories": [], "run": "other.jsonl"}, "no trajectory one in other.jsonl"),
-    ],
-)
-def test_a_label_that_makes_no_sense_is_refused_and_nothing_is_written(labelled, given, problem):
-    with pytest.raises(Rejected, match=problem):
-        labelled.add_label(**{"run": "run.jsonl", "trajectory_id": "one", **given})
-
-    assert labelled.read_labels() == []
-
-
-def test_a_later_label_supersedes_an_earlier_one_without_rewriting_it(labelled):
-    labelled.add_label(run="run.jsonl", trajectory_id="one", verdict="bad", categories=["no_tool"])
-    labelled.add_label(run="run.jsonl", trajectory_id="two", verdict="good", categories=[])
-    labelled.add_label(run="run.jsonl", trajectory_id="one", verdict="good", categories=[])
-
-    assert [(each["trajectory_id"], each["verdict"]) for each in labelled.read_labels()] == [
-        ("one", "bad"), ("two", "good"), ("one", "good"),
-    ]
-    assert labelled.tally() == {"labeled": 2, "verdicts": {"good": 2}, "categories": {}, "harmless": {}}
 
 
 # --- The traffic log ---------------------------------------------------------
@@ -262,7 +152,7 @@ def exchange(*calls, started="2026-10-07T23:37:51+00:00", session="s1", duration
 @pytest.fixture
 def chat(tmp_path):
     (tmp_path / "latest").mkdir()
-    return Source("chat", (tmp_path / "latest",), tmp_path / "chat-labels.jsonl", tmp_path / "latest" / "traffic.db")
+    return Source("chat", (tmp_path / "latest",), tmp_path / "latest" / "traffic.db")
 
 
 def test_a_recorded_link_finds_the_row_its_spots_and_its_outbound_calls(chat):
@@ -461,11 +351,11 @@ def test_the_chat_source_reads_the_folder_the_pull_script_writes(monkeypatch, tm
 def test_the_default_store_keeps_chat_out_of_the_repo(tmp_path):
     store = open_store(data=tmp_path)
 
-    assert store.eval.run_dirs == (storing.RUNS, storing.GRADED) and store.eval.labels == storing.LABELS
+    assert store.eval.run_dirs == (storing.RUNS,)
     assert store.eval.traffic is None
     assert store.chat.run_dirs == (tmp_path / "latest",)
-    assert (store.chat.labels, store.chat.traffic) == (tmp_path / "chat-labels.jsonl", tmp_path / "latest" / "traffic.db")
+    assert store.chat.traffic == tmp_path / "latest" / "traffic.db"
     assert (store.tasks, store.promotions) == (storing.TASKS, tmp_path / "promotions.jsonl")
     repo = pathlib.Path(storing.HERE).parents[1]
-    for private in (store.chat.labels, store.promotions, *store.chat.run_dirs):
+    for private in (store.promotions, *store.chat.run_dirs):
         assert repo not in private.parents

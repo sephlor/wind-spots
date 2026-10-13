@@ -1,12 +1,11 @@
 """Everything the harness keeps on disk, read and written in one place.
 
-Two sources hold runs and the labels read off them. They are the same shape
-and are handled by the same code:
+Two sources hold runs. They are the same shape and are handled by the same
+code:
 
-    eval   the harness's own runs: runs/ and graded/, labels.jsonl beside them
+    eval   the harness's own runs: runs/
     chat   what real people asked: the snapshot `scripts/pull_logs.py` keeps
-           outside the repo, <data>/latest/chat.jsonl and traffic.db, with
-           chat-labels.jsonl beside the snapshots
+           outside the repo, <data>/latest/chat.jsonl and traffic.db
 
 The task set (tasks.jsonl) belongs to neither: it is the repo's, and it is the
 one thing here that is edited rather than appended to. A task that began as
@@ -25,21 +24,13 @@ import pathlib
 import re
 import sqlite3
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from evals.agent import labels as labeling
 from evals.agent import tasks as tasking
 
 HERE = pathlib.Path(__file__).resolve().parent
 RUNS = HERE / "runs"
-# Run files a label points at are moved here, so they are read alongside runs/.
-GRADED = HERE / "graded"
-LABELS = HERE / "labels.jsonl"
-# The run later runs are read against. It is a run file like any other, kept
-# with the graded ones, so it is listed, opened and labelled the same way; only
-# its name is special.
-BASELINE = "baseline.jsonl"
 TASKS = HERE / "tasks.jsonl"
 
 # Where scripts/pull_logs.py keeps its snapshots. The two have to agree.
@@ -173,14 +164,11 @@ def _rows(conn: sqlite3.Connection, sql: str, *params) -> list[dict]:
 
 @dataclass(frozen=True)
 class Source:
-    """Runs, the labels read off them, and the traffic log behind them, if any."""
+    """Runs, and the traffic log behind them, if any."""
 
     name: str
     run_dirs: tuple[pathlib.Path, ...]
-    labels: pathlib.Path
     traffic: pathlib.Path | None = None
-    # Where this source's baseline run is kept, if it has such a thing.
-    baseline: pathlib.Path | None = None
 
     def run_files(self) -> dict[str, pathlib.Path]:
         """Run files by name. A name found in two folders is the first folder's."""
@@ -191,32 +179,12 @@ class Source:
         return found
 
     def list_runs(self) -> list[dict]:
-        """Every run file, newest first, with enough about it to tell it apart."""
-        files = self.run_files()
-        listed = [describe(files[name]) for name in sorted(files, reverse=True)]
-        for run in listed:
-            run["baseline"] = self.baseline is not None and files[run["name"]] == self.baseline
-        return listed
-
-    def set_baseline(self, run: str) -> dict:
-        """Make a run the baseline: the one later runs are read against.
-
-        The run's trajectories are copied, ids and all, so labels already
-        given to them still apply, and the original file is left where it was.
-        The old baseline is replaced in one step.
-        """
-        if self.baseline is None:
-            raise Rejected("This source keeps no baseline.")
-        files = self.run_files()
-        if run not in files or not RUN_NAME.fullmatch(run):
-            raise Rejected(f"no run file called {run}")
-        if files[run] == self.baseline:
-            raise Rejected("That run is the baseline already.")
-        text = files[run].read_text()
-        if not text.strip():
-            raise Rejected(f"{run} holds no runs")
-        _replace(self.baseline, text)
-        return {**describe(self.baseline), "baseline": True, "copied_from": run}
+        """Every run file with something in it, newest first by when it ran,
+        with enough about it to tell it apart. A file's name is no guide to
+        its date, so the order comes from the runs inside."""
+        listed = [describe(path) for path in self.run_files().values()]
+        listed = [run for run in listed if run.get("runs") or run.get("unreadable")]
+        return sorted(listed, key=lambda run: (run.get("started_at") or "", run["name"]), reverse=True)
 
     def load_run(self, name: str) -> list[dict] | None:
         """The trajectories in one run file, or None if there's no such file."""
@@ -237,56 +205,6 @@ class Source:
 
     def available(self) -> bool:
         return any(folder.is_dir() for folder in self.run_dirs)
-
-    # Labels
-
-    def read_labels(self) -> list[dict]:
-        """Every label ever given here, in the order given."""
-        return labeling.read(self.labels)
-
-    def tally(self) -> dict:
-        """How the labelled runs came out, counting each trajectory's latest label."""
-        return labeling.tally(labeling.current(self.read_labels()))
-
-    def add_label(
-        self, *, run: str, trajectory_id: str, verdict: str, categories: list, rejected: list | None = None, note: str = ""
-    ) -> dict:
-        """Record one person's reading of one trajectory, and return it as
-        saved. A later label for the same trajectory supersedes an earlier one;
-        nothing is rewritten."""
-        if verdict not in labeling.VERDICTS:
-            raise Rejected(f"verdict must be one of {', '.join(labeling.VERDICTS)}")
-        if not isinstance(categories, list) or not all(isinstance(name, str) for name in categories):
-            raise Rejected("categories must be a list of names")
-        if unknown := [name for name in categories if name not in labeling.CATEGORIES]:
-            raise Rejected(f"no such failure mode: {', '.join(unknown)}")
-        chosen = list(dict.fromkeys(categories))
-        struck = list(dict.fromkeys(rejected or []))
-        if not all(isinstance(name, str) and name in labeling.CATEGORIES for name in struck):
-            raise Rejected("rejected must be a list of failure modes")
-        if clash := [name for name in struck if name in chosen]:
-            raise Rejected(f"{', '.join(clash)} cannot be both given and rejected")
-        if verdict == "bad" and not chosen:
-            raise Rejected("A bad run needs at least one failure mode; 'other' is one.")
-        if not isinstance(note, str):
-            raise Rejected("note must be text")
-        record = self.find(run, trajectory_id)
-        if record is None:
-            raise Rejected(f"no trajectory {trajectory_id} in {run}")
-        label = labeling.Label(
-            trajectory_id=trajectory_id,
-            task_id=record["task_id"],
-            verdict=verdict,
-            categories=chosen,
-            rejected=struck,
-            note=note.strip(),
-            sample=record.get("sample", 1),
-            model=record.get("model", ""),
-            forecasts=(record.get("forecasts") or {}).get("name", ""),
-            run=run,
-        )
-        labeling.append(self.labels, label)
-        return asdict(label)
 
     # The traffic log
 
@@ -455,7 +373,7 @@ def save_task(fields: dict, *, replacing: str | None = None, path: pathlib.Path 
         if replacing not in ids:
             raise Rejected(f"no task called {replacing!r}")
         if task["id"] != replacing:
-            # Labels and saved runs name a task by its id.
+            # Saved runs name a task by its id.
             raise Rejected("a task's id cannot be changed; add a new task instead")
         lines[ids.index(replacing)] = line
     _replace(path, "\n".join(lines) + "\n")
@@ -515,18 +433,14 @@ def open_store(
     *,
     data: pathlib.Path | None = None,
     runs: list[pathlib.Path] | None = None,
-    labels: pathlib.Path | None = None,
     tasks: pathlib.Path | None = None,
 ) -> Store:
     """The store as it is by default, with any part of it pointed elsewhere."""
     data = (data or data_folder()).expanduser()
     latest = data / "latest"
-    eval_runs = tuple(runs or (RUNS, GRADED))
     return Store(
-        # The baseline is kept in the last of the folders, which by default is
-        # graded/: the one that is not thrown away.
-        eval=Source("eval", eval_runs, labels or LABELS, baseline=eval_runs[-1] / BASELINE),
-        chat=Source("chat", (latest,), data / "chat-labels.jsonl", latest / "traffic.db"),
+        eval=Source("eval", tuple(runs or (RUNS,))),
+        chat=Source("chat", (latest,), latest / "traffic.db"),
         tasks=tasks or TASKS,
         promotions=data / "promotions.jsonl",
     )

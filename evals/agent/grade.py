@@ -1,7 +1,8 @@
 """Find what went wrong in a saved run, with no model and no judgement.
 
-There is one list of failure modes, in labels.py. A person reading a run can
-name any of them. A program can find most of them, and this is that program:
+There is one list of failure modes, FAILURE_MODES below, each named from a run
+that actually happened. A person reading a run can name any of them. A program
+can find most of them, and this is that program:
 it reads the run, holds it to what its task expects, and says which failure
 modes it found. Because it needs nothing but the saved run, it can be run
 again on every new run of a task, and on an old run and a new one alike.
@@ -47,6 +48,23 @@ import re
 from datetime import datetime, timedelta
 
 TOOL = "get_wind_forecast"
+
+FAILURE_MODES = {
+    "fabricated_number": "a figure in the answer that appears nowhere in the tool result",
+    "wrong_window": "answered for a different time, or a different day, than the one asked about",
+    "wrong_spot": "the forecast was not for the place asked about",
+    "invented_location": "supplied a position for a place the user never located, or that does not exist",
+    "one_of_many": "reported one match as the answer when several matched",
+    "no_tool": "answered from itself when the tool was needed",
+    "bad_arguments": "a tool call that was malformed, or whose arguments don't match the question",
+    "no_answer": "stopped without saying anything",
+    "bad_verdict": "the rideable/not call contradicts the numbers it just reported",
+    "ignored_user": "did not use what the user said in reply to its own question",
+    "other": "something worth a note that nothing above covers",
+}
+
+# The ones a program cannot find in a saved run: these take a reader.
+READER_ONLY = ("bad_verdict", "ignored_user", "other")
 
 # How far a stated figure may sit from one the tool gave and still be that
 # figure: rounding, and "around".

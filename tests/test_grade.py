@@ -6,8 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from evals.agent.grade import check_expect, found, grade, kind, row_stamps
-from evals.agent.labels import CATEGORIES, HUMAN_ONLY
+from evals.agent.grade import FAILURE_MODES, READER_ONLY, check_expect, found, grade, kind, row_stamps
 from evals.agent.tasks import BadTasks, load_tasks, parse_task
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -67,7 +66,7 @@ def test_a_run_that_fetched_the_hours_asked_about_is_clear():
 
 
 def test_answering_tomorrow_from_todays_rows_is_the_wrong_window():
-    """The failure the labels found most: asked about tomorrow, answered from today."""
+    """The failure seen most: asked about tomorrow, answered from today."""
     today_only = run(({"hours": 12}, [spot("sherman-island", hourly("2026-05-17T11:00", 12))]))
 
     was_found, detail = finding(grade(today_only, TOMORROW_MORNING), "wrong_window")
@@ -235,7 +234,7 @@ def test_everything_a_program_can_find_is_a_failure_mode_a_person_can_also_give(
     looked_for |= {each["failure"] for each in grade(run(stop="no_answer"), None)}
     looked_for |= {each["failure"] for each in grade(everything, {"resolves": "none"})}
 
-    assert looked_for == set(CATEGORIES) - set(HUMAN_ONLY)
+    assert looked_for == set(FAILURE_MODES) - set(READER_ONLY)
 
 
 # --- expectations -------------------------------------------------------------------
@@ -301,31 +300,6 @@ def test_every_expectation_in_the_task_set_names_a_spot_that_exists():
             assert slug in slugs, f"{task.id} expects {slug}, which is not a spot"
 
 
-def test_what_the_program_finds_agrees_with_the_labels_a_person_gave():
-    """The grader is only worth reading if it lands where a person did. Over
-    the labelled runs it must not cry wolf, and must catch most of what was
-    judged bad; the figures here are what it does today."""
-    expect = {task.id: task.expect for task in load_tasks(REPO / "evals" / "agent" / "tasks.jsonl")}
-    labels = {}
-    for line in (REPO / "evals" / "agent" / "labels.jsonl").read_text().splitlines():
-        if line.strip():
-            label = json.loads(line)
-            labels[label["trajectory_id"]] = label
-    runs = {("bad", True): 0, ("bad", False): 0, ("good", True): 0, ("good", False): 0}
-    agreed = {"wrong_window": [0, 0]}                    # [person gave it and so did the program, program alone]
-    for path in sorted((REPO / "evals" / "agent" / "graded").glob("2026*.jsonl")):
-        for line in path.read_text().splitlines():
-            record = json.loads(line)
-            label = labels.get(record["trajectory_id"])
-            if label is None:
-                continue
-            program = found(grade(record, expect.get(record["task_id"])))
-            runs[(label["verdict"], bool(program))] += 1
-            if "wrong_window" in program:
-                agreed["wrong_window"]["wrong_window" not in label["categories"]] += 1
-
-    assert sum(runs.values()) == 33
-    assert runs[("bad", True)] >= 8
-    # The one good run with a finding is one the person marked with the same failure.
-    assert runs[("good", True)] <= 1 and runs[("good", False)] >= 20
-    assert agreed["wrong_window"] == [6, 0]
+def test_the_failure_modes_are_one_list_and_say_which_take_a_reader():
+    assert set(READER_ONLY) < set(FAILURE_MODES)
+    assert "wrong_spot" in FAILURE_MODES

@@ -51,8 +51,8 @@ two models in one set of results measure two different agents.
 
 The agent is given the chat page's system prompt, imported from `app/chat.py`,
 so a run measures the agent a visitor to the page gets. Changing that prompt
-changes the agent, and a baseline recorded under the old one no longer compares
-like with like: record a new one.
+changes the agent, and runs made under the old one no longer compare like with
+like.
 
 The MCP server runs in-process: the harness connects an MCP client to the
 server object directly, with no port and nothing to start. The model sees the
@@ -75,11 +75,6 @@ Tasks run one after another. Each finished trajectory is appended to
 and the run ends with a summary table. HTTP request logs are hidden unless you
 pass `--verbose`.
 
-A run file that has been labelled is moved to `evals/agent/graded/`, which is
-kept. A label is one person's reading of one trajectory, and an agreement figure
-measured against labels whose trajectories nobody else can open is a figure you
-have to take on trust.
-
 To read a run again, from the saved file:
 
 ```bash
@@ -89,12 +84,7 @@ To read a run again, from the saved file:
 .venv/bin/python -m evals.agent.show --summary                 # the table only
 ```
 
-Or in a browser, where a run file is a table you can filter and sort, and a
-click on a row opens that trajectory with its tool results folded. To read two
-side by side, press L on one row and R on another, then Compare. The two can
-come from different run files, so the same task can be compared across
-samples, models or days. Drag the handle under the table, or the one between
-the two sides, to resize them; double-click a handle to reset it:
+Or in a browser:
 
 ```bash
 .venv/bin/python -m evals.agent.viewer                         # opens http://127.0.0.1:8765
@@ -103,78 +93,52 @@ the two sides, to resize them; double-click a handle to reset it:
 .venv/bin/python -m evals.agent.viewer --data ~/somewhere-else # another folder of pulled snapshots
 ```
 
-It has two sources, switched at the top of the page. **Eval runs** are this
-folder's `runs/` and `graded/`. **Chat** is the chat page's log, read from the
-snapshot folder `scripts/pull_logs.py` writes (`~/wind-data`, or `WIND_DATA`, or
-`--data`); see the root README. A chat log is shown a conversation at a time:
-the table lists conversations, and opening one shows every message, model turn,
-tool call and result in order, as one chat. Eval run files keep the table of
-runs described here.
+The page has three views, switched at the top.
 
-Each run file in the dropdown is labeled with when it started, the model, how
-many tasks and samples it covers, and any runs that ended in `error`, `quota`
-or `max_turns`. It lists `runs/` and `graded/` together; `--runs`, `--labels`
-and `--tasks` point it at copies instead.
+**Tasks** is the eval set, `tasks.jsonl`: each task with the kind of question
+it is and what it expects, and a form to add one or edit one (see
+[Adding and editing tasks](#adding-and-editing-tasks)).
 
-Beyond the steps themselves, it shows what the record carries about a run:
+**Eval runs** is what happened when the set was run. The dropdown lists the
+run files in `runs/`, newest first by when they ran,
+each with the model, how many tasks and runs it holds, any that ended in
+`error`, `quota` or a turn limit, and its file name. A file with nothing in it
+is left out. With a run picked:
 
-- **What went wrong**: a failures column and a filter by failure mode. On an
-  open run, every failure mode that was looked for, whether it was found and
-  why, and where a label has confirmed it, struck it or added one of its own
-  (see [Failure modes](#failure-modes)).
-- **Labels**, read from `labels.jsonl` (or `--labels`): a verdict column and
-  filter, and on an open run the verdict and note, with the form to add one
-  (see [Labelling](#labelling)).
-- **The kind of question**, read off what the task expects: one spot, several,
-  an ambiguous name, a place off the list, an unknown place, no spot named, no
-  forecast needed, and whether it asks about a particular time. A column and
-  a filter.
-- **The recording** a run was graded against, or `live`: a column and a filter
-  when a file holds more than one, and the recording's name, when it was made
-  and how many spots it covers on an open run.
-- **Time and retries**: columns for retries and seconds spent waiting, and on
-  each model call how long it took, how many attempts it needed and how long it
-  waited. A run that was slow because it sat out a rate limit reads that way.
+- **The summary**: how many runs and tasks, how many came through clean out of
+  those that were checked, how many had a failure mode found, and how many did
+  not end in an answer. Under it, each failure mode that was found, in how
+  many runs out of those it was looked for in, and in which tasks. **About
+  this run** folds open onto the file, model, recordings, stop reasons, tool
+  calls, tokens, time, retries and the system prompt.
+- **A row per run**: the task, the sample, the recording it was graded
+  against, what the task expects, the failure modes found, how it stopped,
+  and its tool calls, tokens and seconds. Headings sort; the filter keeps
+  runs with a failure, clean runs, or one failure mode, and the search box
+  matches task ids and text.
+- **An open run**: the task as written, what it expects, every failure mode
+  that was looked for with whether it was found and why (see
+  [Failure modes](#failure-modes)), what it was run with, and then each turn
+  in order with its tool calls and results. Each model call says how long it
+  took, how many attempts it needed and how long it waited.
 
-- **The traffic log**, on a chat exchange: each tool result folds open onto the
-  row that call wrote to the server's traffic log, from the pulled snapshot.
-  It shows the call, how each spot resolved (outcome, match type, score, tier,
-  distance, forecast status) and every outbound request with its provider,
-  purpose, status and duration. The row is the one the exchange recorded
-  (`traffic_call_id`). For exchanges logged before that existed it is matched
-  by client name, time and arguments and marked **best guess**; when nothing
-  fits, the panel says so. Eval runs are made with the traffic log off, and
-  the panel says that instead.
+Every run is held to the task file as it is now, so an old run and a new one
+are read on the same terms.
 
-- **The baseline**: one run kept as the one to beat, in
-  `graded/baseline.jsonl`. With any other run open, **Compare with the
-  baseline** pairs each of its trajectories with the baseline's run of the
-  same task under the same recording, and the table becomes one row per pair:
-  how each ended, how many tool calls it made, which hours came back, tokens
-  and time, as *before → now* wherever they differ. Above it, the totals sit
-  side by side and each changed pair is listed with what moved. A filter keeps
-  only the pairs that changed, or only those that did not. Click a pair to
-  read the two runs side by side, baseline on the left.
+**Chat log** is what real people asked, read from the snapshot folder
+`scripts/pull_logs.py` writes (`~/wind-data`, or `WIND_DATA`, or `--data`); see
+the root README. The table lists conversations, newest first, and opening one
+shows every message, model turn, tool call and result in order, as one chat.
+The checks that apply to any run are made on each exchange, and what they find
+is shown. Each tool result folds open onto the row that call wrote to the
+server's traffic log, from the pulled snapshot: the call, how each spot
+resolved (outcome, match type, score, tier, distance, forecast status) and
+every outbound request with its provider, purpose, status and duration. The
+row is the one the exchange recorded (`traffic_call_id`). For exchanges logged
+before that existed it is matched by client name, time and arguments and
+marked **best guess**; when nothing fits, the panel says so.
 
-  Failure modes are what make this more than a description of what moved.
-  Each pair shows its failures as *before → now*, the totals count the runs
-  with a failure and each failure mode on either side, and every one that
-  came or went is named: `wrong_window found → clear`. Both sides are held to
-  the task file as it is now, so the comparison is on the same terms whenever
-  the baseline was made.
-
-  Two runs of the same task never match word for word, so beyond that a pair
-  counts as changed when it ended differently, asked the tool something
-  different, or got different hours back, not when the wording moved. Whether
-  a change is an improvement is finally a person's call: label both sides and
-  the verdict column shows `bad → good`, and the totals count it.
-
-  **Make this run the baseline** copies the open run over the baseline, ids
-  included, so labels already given to it carry over. Do it once a change has
-  been read and accepted, the way `evals/resolver` updates its own.
-
-A column or filter appears only when the open file has something to put in it,
-so an old run file looks as it always did.
+`--runs` and `--tasks` point the eval side at copies instead.
 
 It is a small Starlette app over `store.py`, with a page made of a few static
 files and no build step. It listens on this machine only and has no login, so
@@ -186,7 +150,7 @@ it answers only requests addressed to localhost.
 |---|---|
 | `tasks.jsonl` | one task per line: `id`, `prompt` (the user's words, the only part the model sees), `notes` (what a good run looks like), and optionally `user_context` (what this user knows but hasn't said) |
 | `tasks.py` | loads and checks `tasks.jsonl`; lists every bad line with its number |
-| `grade.py` | finds the failure modes a program can find in a saved run, held to what its task expects, with no model |
+| `grade.py` | the one list of failure modes, and the program that finds the ones a program can find in a saved run, held to what its task expects, with no model |
 | `agent.py` | the loop: prompt → model → tool calls over MCP → results back to the model → … → final answer |
 | `providers.py` | what the loop needs from a model: a conversation, tool calls, tokens |
 | `gemini.py` | Gemini behind that interface, including how it reads a 429 |
@@ -194,10 +158,9 @@ it answers only requests addressed to localhost.
 | `trajectory.py` | the record of one run, provider-neutral, one JSON line |
 | `run.py` | CLI: loads tasks, runs them, saves and prints trajectories |
 | `show.py` | CLI: transcripts and a summary table from a saved run file |
-| `labels.py` | the one list of failure modes, the verdicts, and how a judgement is stored |
 | `record_geocodes.py` | records Open-Meteo's geocoder responses by name, for replayed runs to answer lookups from |
-| `store.py` | everything kept on disk, read and written in one place: runs, labels, tasks, and the pulled chat log and traffic log |
-| `viewer.py`, `static/` | a local web page over the store: read runs and chat conversations, label them, open a tool call onto its traffic rows, and edit the task set |
+| `store.py` | everything kept on disk, read and written in one place: runs, tasks, and the pulled chat log and traffic log |
+| `viewer.py`, `static/` | a local web page over the store: edit the task set, read eval runs with what was found in them, and read chat conversations with each tool call's traffic rows |
 
 Runs are conversations, not single questions. Whenever the agent speaks without
 calling a tool, a stand-in user — the same model, given the task's
@@ -284,8 +247,8 @@ them:
 
 Places do not move with the weather, so the one file serves every recording.
 
-Recordings live in `evals/agent/fixtures/` and are kept, for the same reason
-graded runs are: a recording is what a label's numbers were checked against.
+Recordings live in `evals/agent/fixtures/` and are kept: a recording is what a
+run's numbers were checked against.
 `--into` adds spots to one that already exists, at the moment it was taken --
 needed whenever a spot reaches the gazetteer after the recording was made, since
 otherwise a replayed run asking for it gets an error and the grade describes the
@@ -293,7 +256,7 @@ fixture rather than the agent.
 
 ## Failure modes
 
-There is one list of what can go wrong in a run, in `labels.py`. Each was
+There is one list of what can go wrong in a run, in `grade.py`. Each was
 named from a run that actually happened:
 
 | failure mode | what it is | found by |
@@ -311,10 +274,8 @@ named from a run that actually happened:
 | `other` | something worth a note that nothing above covers | a reader only |
 
 `grade.py` is the program. It reads a saved run, with no model, and says for
-each failure mode it can look for whether it found it and why. A label is a
-person's reading of the same run in the same words: it confirms what the
-program found, strikes what is not really there, and adds what only a reader
-sees. So a run has one list of failures, and each entry says who found it.
+each failure mode it can look for whether it found it and why. The last three
+take a reader: nothing here looks for them.
 
 ## Tasks
 
@@ -362,13 +323,9 @@ in each tool result.
 
 What a program finds is the part of a judgement that can be repeated, not the
 judgement. A run can come through clean and still mislead someone, by calling
-four knots a good day, say. Over the 33 labelled runs, 20 of the 21 a person
-judged good come through with nothing found, and the one that does not carries
-a failure the person gave it too. Of the 12 judged bad, something is found in
-8. `wrong_window` is found in 6 of the 8 runs it was given to and in no run
-it was not. What is missed is mostly `no_tool` given to a run that did call
-the tool and then answered from what it expected, which nothing here can
-see. `tests/test_grade.py` holds the grader to those figures.
+four knots a good day, say. It also cannot see a run that called the tool and
+then answered from what it expected. So a clean run is one nothing was found
+in, not one that has been read.
 
 ### Adding and editing tasks
 
@@ -376,8 +333,7 @@ The viewer's **Tasks** tab lists `tasks.jsonl` and has a form to add a task or
 edit one, `expect` included. A task is checked by the same rules `tasks.py` reads the file with,
 and what is wrong is said in the form. The file is replaced in one step with
 every other line exactly as it was and in the same order, so the diff is the
-one line. A task's id cannot be changed, since labels and saved runs name a
-task by it.
+one line. A task's id cannot be changed, since saved runs name a task by it.
 
 A task can start from something a person asked. **Make a task** on a chat
 exchange opens the form filled in from the conversation: the first message as
@@ -424,54 +380,6 @@ to the server's traffic log, which records how each spot resolved and every
 outbound request the tool made. It is `null` when the traffic log is off, which
 it is for eval runs unless `TRAFFIC_LOG` is set, and absent from older records.
 The chat page fills it in for every call.
-
-## Labelling
-
-A stop reason says a run finished, not that it was any good: every failure
-found so far ends as `final_answer`. So runs are read and judged by hand, in the
-viewer:
-
-```bash
-.venv/bin/python -m evals.agent.viewer
-```
-
-Under every run, and every exchange of a chat conversation, there is a form: a
-verdict, the failure modes, a note. The verdict is about the person who asked
--- good means they would be served, bad means it would mislead or waste them.
-The failure modes are for whatever went wrong in the run, each shown with what
-it means.
-
-The form opens with what the program found already ticked. Leaving a tick
-confirms it. Clearing one strikes it: the label records it as `rejected`, a
-false alarm, which is how an expectation that is too strict shows up. Ticking
-another adds what the program did not or could not find; the three only a
-reader can tell are marked.
-
-Verdict and failure modes are separate questions, and both get asked whichever
-way the verdict went. A bad run needs at least one failure mode. A good run
-takes them too, for a defect that never reached the person: `rio-vista-now`
-opened with a malformed call, `lon` sent as a list, and retried in the same
-turn, which is a real fault and a good answer. One axis has to throw one of
-those away. The tally, folded under the line that says how much of the open
-file is labelled, counts the failure modes found in runs that still served
-separately, since one that only ever appears there is one the agent recovers
-from.
-
-The same line says how many runs in the file are still unlabelled, and **Next
-unlabelled** opens the next one, so this can be done in sittings. The verdict
-filter has "not labelled" too.
-
-Labels for eval runs go to `evals/agent/labels.jsonl`, one line per label,
-carrying enough of the run (task, sample, model, recording) to be read on its
-own. Labelling a run again appends another line; the later one is the run's
-verdict and the earlier stays, shown as superseded. Labels for chat exchanges
-go to `chat-labels.jsonl` in the snapshot folder, outside the repo with the
-conversations they are about, and never into `labels.jsonl`. A label belongs to
-one exchange; there is no verdict on a conversation as a whole.
-
-Label before trusting anything that scores automatically. A judge tuned against
-labels it helped write agrees with itself, which measures nothing; the program
-here is measured against labels given before it existed.
 
 ## What to look for when you read a run
 
