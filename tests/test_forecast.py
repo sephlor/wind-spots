@@ -422,3 +422,17 @@ def test_next_week_is_always_inside_what_is_asked_for():
         today = f"2026-10-{day}"
         last = datetime.fromisoformat(resolve_range("~nextweek", today + "T09:00")[1])
         assert (last - datetime.fromisoformat(today)).days < FORECAST_DAYS
+
+
+@pytest.mark.parametrize("start, now, said", [
+    ("~weekend", "2026-10-07T11:30", "The weekend at this spot is Sat 2026-10-10 and Sun 2026-10-11."),
+    ("~weekend", "2026-10-10T09:00", "The weekend at this spot is today and tomorrow, Sat 2026-10-10 and Sun 2026-10-11."),
+    ("~weekend", "2026-10-11T09:00", "Saturday has passed"),
+    ("~week", "2026-10-07T11:30", "This week at this spot runs from today, Wed 2026-10-07, to Sun 2026-10-11."),
+    ("~week", "2026-10-11T09:00", 'Ask for "next week"'),
+    ("~nextweek", "2026-10-07T11:30", "Next week at this spot is Mon 2026-10-12 to Sun 2026-10-18."),
+])
+def test_a_stretch_of_days_says_which_days_it_came_to(start, now, said):
+    from app.forecast import describe_range
+
+    assert said in describe_range(start, now)

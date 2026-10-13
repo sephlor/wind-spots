@@ -432,6 +432,8 @@ def test_the_weekend_is_asked_for_in_that_word_and_dated_at_each_spot(strong):
     assert response.forecasts[0].forecast.current.day == "Sun"
     assert [row.time for row in rows] == [f"2026-05-17T{hour}:00" for hour in range(11, 21)]
     assert {row.day for row in rows} == {"Sun"}
+    period = response.forecasts[0].forecast.period
+    assert "today only, Sun 2026-05-17" in period and "Saturday has passed" in period
 
 
 def test_a_weekday_and_a_week_are_asked_for_by_name(strong):
@@ -444,6 +446,9 @@ def test_a_weekday_and_a_week_are_asked_for_by_name(strong):
     # Monday to Sunday, thirteen daytime hours of each.
     assert (rows[0].time, rows[-1].time, len(rows)) == ("2026-05-18T08:00", "2026-05-24T20:00", 7 * 13)
     assert [row.day for row in rows[::13]] == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    assert next_week.forecasts[0].forecast.period == "Next week at this spot is Mon 2026-05-18 to Sun 2026-05-24."
+    # A moment is not a stretch of days, and has nothing to say about one.
+    assert saturday.forecasts[0].forecast.period is None
 
 
 def test_the_chat_page_passes_start_through_too(strong):

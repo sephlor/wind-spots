@@ -102,6 +102,10 @@ class Forecast:
     # Empty rows on their own read as nothing to report, and `current` sitting
     # beside them gets passed off as the answer for the time asked about.
     no_data: Annotated[str | None, Field(exclude_if=lambda value: value is None)] = None
+    # Which days a stretch asked for by name came to at this spot. Asked on a
+    # Sunday the weekend is the rest of today, and rows for one day handed
+    # over without a word get read out as two.
+    period: Annotated[str | None, Field(exclude_if=lambda value: value is None)] = None
 
 
 # A caller does not know what day it is where the spot is. Asked about
@@ -225,6 +229,34 @@ def resolve_range(start: str, now: str) -> tuple[str, str] | None:
         first = today + timedelta(days=7 - weekday)
         last = first + timedelta(days=6)
     return f"{first:%Y-%m-%d}", f"{last:%Y-%m-%d}"
+
+
+def describe_range(start: str, now: str) -> str:
+    """Which days a parsed `start` that names a stretch of days covers at
+    this spot, said so that whoever reads the rows cannot mistake them."""
+    first, last = resolve_range(start, now)
+    today = now[:10]
+
+    def named(date: str) -> str:
+        return f"{day_of(date)} {date}"
+
+    if start == "~weekend":
+        if first == last:
+            return (
+                f"It is already Sunday at this spot, so the weekend here is today only, {named(first)}. "
+                "Saturday has passed and there are no rows for it. Say so."
+            )
+        if first == today:
+            return f"The weekend at this spot is today and tomorrow, {named(first)} and {named(last)}."
+        return f"The weekend at this spot is {named(first)} and {named(last)}."
+    if start == "~week":
+        if first == last:
+            return (
+                f"It is Sunday at this spot, so this week ends today, {named(first)}, and these rows are "
+                'the rest of today. Ask for "next week" for the days after.'
+            )
+        return f"This week at this spot runs from today, {named(first)}, to {named(last)}."
+    return f"Next week at this spot is {named(first)} to {named(last)}."
 
 
 def open_meteo_client() -> httpx.AsyncClient:
@@ -382,6 +414,7 @@ async def fetch_forecast(
                 if start is not None and not chosen
                 else None
             ),
+            period=describe_range(start, now) if days else None,
         )
     except (KeyError, IndexError, TypeError) as exc:
         raise ForecastUnavailable(

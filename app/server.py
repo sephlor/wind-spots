@@ -424,6 +424,11 @@ async def get_wind_forecast(
     tell them which place you are reporting, and if you were given no `near`
     and the name could be somewhere else, say where this one is or ask.
 
+    `period`, when present, says which days a "weekend", "this week" or "next
+    week" came to at that spot. Go by it. Asked on a Sunday, the weekend is
+    only the rest of today: say that Saturday has passed, and do not describe
+    two days when you have rows for one.
+
     `note`, when present, has to be passed on. A place found on a map comes
     back with tier "geocoded": that is a town's map position, not a launch.
     Coordinates you supplied come back marked uncurated.

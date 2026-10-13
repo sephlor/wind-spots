@@ -109,7 +109,9 @@ at 12:00, evening at 17:00 and night at 20:00. It takes a stretch of days too:
 `weekend` (the coming Saturday and Sunday, or what is left of this one),
 `this week` (today to Sunday) and `next week` (the Monday to Sunday after).
 Those return every daytime hour, 08:00 to 20:00, of each day still to come,
-and `hours` is not used. It also takes a local date (`2026-05-18`, the
+and `hours` is not used. The forecast then carries `period`, which says which
+days that came to at the spot: asked on a Sunday, the weekend is the rest of
+today, and `period` says Saturday has passed. It also takes a local date (`2026-05-18`, the
 start of that day) or date and time (`2026-05-18T08:00`). Either way it is read
 in each spot's own time and takes no zone. Left out, the rows begin now.
 Anything else is refused with what is accepted.
