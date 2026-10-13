@@ -59,5 +59,5 @@ def test_every_bad_line_is_reported_not_just_the_first(tmp_path):
 def test_the_shipped_tasks_file_is_valid():
     tasks = load_tasks(TASKS)
 
-    assert len(tasks) == 21
-    assert sum(1 for task in tasks if task.expect) == 19
+    assert len(tasks) == 22
+    assert sum(1 for task in tasks if task.expect) == 20
