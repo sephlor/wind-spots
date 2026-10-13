@@ -88,6 +88,14 @@ def run(fake, max_turns=6, max_user_turns=0, task=None):
     return asyncio.run(go())
 
 
+def test_a_run_is_given_the_prompt_the_chat_page_serves():
+    from app.chat import SYSTEM_PROMPT
+
+    trajectory = run(FakeProvider([says("Which spot?")]))
+
+    assert trajectory.system_prompt == SYSTEM_PROMPT
+
+
 def test_a_tool_call_then_an_answer_is_recorded_step_by_step():
     fake = FakeProvider([wants("get_wind_forecast", spots=[UNKNOWN]), says("I couldn't find that spot.")])
 

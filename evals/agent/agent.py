@@ -30,6 +30,10 @@ from dataclasses import asdict
 from mcp.client import Client
 
 from app.audit import TrafficLog, watch_calls
+
+# The agent under test is the one the chat page serves, so it is given the
+# page's own prompt: a run then says something about what a visitor gets.
+from app.chat import SYSTEM_PROMPT
 from evals.agent.providers import (
     Conversation,
     DailyQuotaSpent,
@@ -39,11 +43,6 @@ from evals.agent.providers import (
     ToolSpec,
 )
 from evals.agent.trajectory import StopReason, Trajectory
-
-SYSTEM_PROMPT = (
-    "You help people who kitesurf, windsurf and wingfoil decide where and when "
-    "to ride. Use the tools you have. Keep replies short."
-)
 
 # Model calls per run. A conversation that goes a few turns needs several.
 DEFAULT_MAX_TURNS = 10

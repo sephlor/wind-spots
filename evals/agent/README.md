@@ -49,6 +49,11 @@ copies the same API, and `OPENAI_API_KEY` is sent when it is set.
 Whichever provider you use, stay on one model for runs you intend to compare:
 two models in one set of results measure two different agents.
 
+The agent is given the chat page's system prompt, imported from `app/chat.py`,
+so a run measures the agent a visitor to the page gets. Changing that prompt
+changes the agent, and a baseline recorded under the old one no longer compares
+like with like: record a new one.
+
 The MCP server runs in-process: the harness connects an MCP client to the
 server object directly, with no port and nothing to start. The model sees the
 tool exactly as a remote client does, from `list_tools`, and every call goes
