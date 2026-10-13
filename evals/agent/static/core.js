@@ -65,18 +65,20 @@ function expectParts(expect) {
 const expectText = (expect) => expectParts(expect).join("; ") || "nothing";
 
 // A table whose columns sort when their heading is clicked. A column is
-// {label, get, fmt?, num?, wrap?, render?}; `state` remembers the sort and
+// {label, get, id?, fmt?, num?, wrap?, render?}, with `id` telling apart two
+// columns that share a label; `state` remembers the sort and
 // which row is open between renders.
 function table(into, columns, rows, state, { key, onPick }) {
   const sorted = [...rows];
-  const by = columns.find((c) => c.label === state.sort);
+  const name = (c) => c.id ?? c.label;
+  const by = columns.find((c) => name(c) === state.sort);
   if (by) sorted.sort((a, b) => (by.get(a) > by.get(b) ? 1 : by.get(a) < by.get(b) ? -1 : 0) * state.dir);
   const head = el("tr", {}, columns.map((c) => {
-    const arrow = state.sort === c.label ? (state.dir > 0 ? " ▲" : " ▼") : "";
+    const arrow = state.sort === name(c) ? (state.dir > 0 ? " ▲" : " ▼") : "";
     const th = el("th", c.num ? { class: "num" } : {}, c.label + arrow);
     th.onclick = () => {
-      state.dir = state.sort === c.label ? -state.dir : 1;
-      state.sort = c.label;
+      state.dir = state.sort === name(c) ? -state.dir : 1;
+      state.sort = name(c);
       table(into, columns, rows, state, { key, onPick });
     };
     return th;

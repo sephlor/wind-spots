@@ -17,6 +17,8 @@ failure mode was found, how they stopped, what they cost -- above a row per
 run: the task, what it expected, the failure modes found, and how it went.
 Click a row to read that trajectory: what was looked for in it and why it was
 or was not found, then each turn in order with its tool calls and results.
+Pick a second run to compare with and the two are read against each other,
+paired by task, recording and sample, down to the two trajectories side by side.
 
 Chat log is what real people asked, read a conversation at a time from the
 snapshot folder `scripts/pull_logs.py` writes (--data, or WIND_DATA, or

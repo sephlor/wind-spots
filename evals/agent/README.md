@@ -125,6 +125,16 @@ is left out. With a run picked:
 Every run is held to the task file as it is now, so an old run and a new one
 are read on the same terms.
 
+To read two runs against each other -- two models, or before and after a
+change -- pick the second under **compare with**. Runs are paired when the
+task, the recording and the sample all match. The summary becomes the two
+side by side: clean runs, runs with a failure, tool calls, tokens and time,
+and each failure mode with how often it was found in each. The table becomes
+a row per pair with what was found on each side, and the filter can keep only
+the pairs where the two differ. Opening a pair shows the task once and the two
+runs next to each other. Each side is named for its model, or for when it
+started if both ran on the same one.
+
 **Chat log** is what real people asked, read from the snapshot folder
 `scripts/pull_logs.py` writes (`~/wind-data`, or `WIND_DATA`, or `--data`); see
 the root README. The table lists conversations, newest first, and opening one
