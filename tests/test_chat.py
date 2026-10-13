@@ -100,6 +100,27 @@ def test_the_page_is_served():
 
     assert response.status_code == 200
     assert "Wind chat demo" in response.text
+    assert "Chats are logged" in response.text
+    assert "matched to known locations or geocoded" in response.text
+    # What the model did along the way is kept for whoever runs this, not shown.
+    assert "get_wind_forecast" not in response.text
+
+
+def test_a_logged_chat_holds_what_was_typed_and_nothing_about_who_typed_it(tmp_path):
+    """The page tells visitors so."""
+    log = tmp_path / "chat.jsonl"
+    http, _ = client(FakeModel([[says("11 knots.")]]), log_path=str(log))
+
+    http.post(
+        "/chat/send",
+        json={"message": "is crissy on?", "session": None},
+        headers={"User-Agent": "TellTaleBrowser/9", "X-Forwarded-For": "203.0.113.7", "Cookie": "who=someone"},
+    )
+
+    written = log.read_text()
+    assert "is crissy on?" in written
+    for trace in ("TellTaleBrowser", "203.0.113.7", "someone", "testclient"):
+        assert trace not in written
 
 
 def test_a_message_gets_a_reply_and_shows_the_tool_call():

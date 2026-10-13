@@ -12,9 +12,6 @@
   .turn { padding: .6rem .8rem; border-radius: 8px; white-space: pre-wrap; }
   .you { background: rgba(80,140,255,.14); align-self: flex-end; max-width: 85%; }
   .bot { background: rgba(127,127,127,.12); align-self: flex-start; max-width: 95%; }
-  .note { font-size: .8rem; opacity: .75; align-self: flex-start; }
-  details pre { margin: .4rem 0 0; padding: .6rem; overflow: auto; max-height: 20rem;
-                background: rgba(127,127,127,.12); border-radius: 6px; font-size: 12px; }
   form { display: flex; gap: .5rem; position: sticky; bottom: 1rem; }
   input { flex: 1; min-width: 0; padding: .6rem; font: inherit; }
   button { padding: .6rem 1rem; font: inherit; }
@@ -24,10 +21,8 @@
 </head>
 <body>
 <h1>Wind chat demo</h1>
-<p>Ask about riding conditions the way you would ask a friend: a spot by name or
-nickname, where you are, when you want to go. The assistant has one tool, the
-same <code>get_wind_forecast</code> the connector uses, and every call it makes
-is shown with the exact arguments and the exact response.</p>
+<p>Ask about the wind at a kite, windsurf or wing spot the way you would ask a
+friend: name the spot and say when you want to go.</p>
 
 <div id="log"></div>
 
@@ -36,8 +31,11 @@ is shown with the exact arguments and the exact response.</p>
   <button id="send" type="submit">Send</button>
 </form>
 
-<p class="small">A short demo conversation, capped per day across everyone. Numbers come
-from Open-Meteo through the tool; anything outside the tool's answer is the model talking.</p>
+<p class="small">Spots are matched to known locations or geocoded. Add a city or
+region if the name is a common one. Forecasts are from Open-Meteo. This is a small demo, so messages
+are limited per day. Chats are logged to make minor improvements. No name,
+account, IP address or device details are stored with them, only what you type,
+so leave out anything personal.</p>
 
 <script>
 const log = document.getElementById("log");
@@ -53,19 +51,6 @@ function add(className, text) {
   log.appendChild(node);
   node.scrollIntoView({ block: "end" });
   return node;
-}
-
-function addCalls(calls) {
-  for (const call of calls) {
-    const details = document.createElement("details");
-    details.className = "note";
-    const summary = document.createElement("summary");
-    summary.textContent = `called ${call.name}(${JSON.stringify(call.arguments)})`;
-    const pre = document.createElement("pre");
-    pre.textContent = JSON.stringify(call.response, null, 2);
-    details.append(summary, pre);
-    log.appendChild(details);
-  }
 }
 
 form.addEventListener("submit", async (event) => {
@@ -90,7 +75,6 @@ form.addEventListener("submit", async (event) => {
       add("bot error", data.error || "Something went wrong.");
     } else {
       session = data.session;
-      addCalls(data.calls || []);
       add("bot", data.reply);
     }
   } catch (error) {
