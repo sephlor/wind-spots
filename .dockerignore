@@ -6,3 +6,7 @@ __pycache__/
 *.db*
 .env
 tests/
+evals/resolver/
+evals/agent/runs/
+evals/agent/graded/
+evals/agent/fixtures/

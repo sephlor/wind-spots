@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that returns live wind
 forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
-"racetrack", "crissy" — to launch coordinates, then fetches conditions from
+"jeri", "los lances" — to launch coordinates, then fetches conditions from
 [Open-Meteo](https://open-meteo.com).
 
 ## Layout
@@ -17,10 +17,11 @@ forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
 | `app/ratelimit.py` | `DailyBudget`, a per-UTC-day cap on outbound calls to an upstream. |
 | `app/audit.py` | The traffic log: every tool call, each spot, and every outbound API call. Misses are the point. |
 | `app/demo.py`, `app/demo.html` | The demo page at `/demo`: a text box and a Run button that show the request sent to the tool and the response. |
+| `app/chat.py`, `app/chat.html` | The chat page at `/chat`: a model in front of the same tool. |
 | `app/server.py` | MCP glue. The tool's request and response types, one tool, per-spot error isolation, and the demo page's routes. |
-| `evals/` | The resolver eval set and harness (see [evals/README.md](evals/README.md)). |
-| `datasette/` | Stock [Datasette](https://datasette.io), read-only, for browsing the traffic log (see [Traffic log](#traffic-log)). |
-| `authgate/` | A single-admin login gate in front of Datasette. No dashboard, no database access of its own -- see [Deployment](#deployment). |
+| `evals/resolver/` | The resolver eval set and harness (see [evals/resolver/README.md](evals/resolver/README.md)). |
+| `evals/agent/` | The agent trajectory harness: runs a model against the tool over a task set, records each run, and finds what went wrong in it (see [evals/agent/README.md](evals/agent/README.md)). |
+| `scripts/pull_logs.py` | Copies the chat log and a consistent snapshot of the traffic log from the server to this machine (see [Reading the logs locally](#reading-the-logs-locally)). |
 
 Two rules keep it composable: **resolution knows nothing about weather, and
 forecast knows nothing about spot names.** Domain logic does not belong in
@@ -30,17 +31,9 @@ forecast knows nothing about spot names.** Domain logic does not belong in
 
 ```bash
 cp .env.example .env          # set PUBLIC_HOST=wind.localhost
-                               # and AUTHGATE_SECURE_COOKIES=false
-.venv/bin/pip install -r authgate/requirements.txt
-.venv/bin/python -m authgate.hash_password    # -> AUTHGATE_PASSWORD_HASH
-python3 -c "import secrets; print(secrets.token_hex(32))"  # -> AUTHGATE_SECRET_KEY
 docker compose up -d --build
 curl -i http://wind.localhost/mcp
 ```
-
-`authgate` (see [Traffic log](#traffic-log)) won't start without
-`AUTHGATE_PASSWORD_HASH` and `AUTHGATE_SECRET_KEY` set, but that never
-blocks `mcp` or Caddy — the MCP endpoint comes up regardless.
 
 A **400 "Missing session ID"** is success — a plain GET isn't a valid MCP
 handshake, but it proves the route is mounted and the Host guard passed.
@@ -51,9 +44,12 @@ at `http://wind.localhost/mcp` (transport: Streamable HTTP).
 Tests run on the host, not in the container:
 
 ```bash
+.venv/bin/pip install -r requirements-dev.txt   # first time only
 .venv/bin/pytest -q                 # from the repo root; all offline
-.venv/bin/pytest -q authgate/tests  # the login gate, run separately
 ```
+
+`requirements.txt` is what the server image installs and nothing more.
+`requirements-dev.txt` adds the eval harnesses, the test runner and Datasette on top.
 
 | Test file | Covers |
 |---|---|
@@ -67,12 +63,12 @@ Tests run on the host, not in the container:
 | `tests/test_demo.py` | The demo page: what it serves, what a run sends to the tool and returns, and its input and daily limits. |
 | `tests/test_traffic_log.py` | The traffic log tables and summary view, what a tool call writes, and how external calls link to it. |
 
-`conftest.py` sets `TRAFFIC_LOG=off` before anything imports the server, so a
-test run never writes to the traffic log.
+`conftest.py` sets `TRAFFIC_LOG=off` and `CHAT_LOG=off` before anything imports
+the server, so a test run never writes to the traffic log or needs a chat log.
 
 ## The tool
 
-`get_wind_forecast(spots, hours=6, near=None)`
+`get_wind_forecast(spots, hours=6, near=None, start=None)`
 
 `spots` is a list of names, or `{name, lat, lon}` objects for places the
 gazetteer doesn't know. `near` is a coarse position used **only** to choose
@@ -94,6 +90,43 @@ says what happened:
 | located, forecast failed | as above | yes | no | yes |
 | too weak a match to act on | no — `needs_confirmation` and up to 3 `candidates` | no | no | yes |
 | not located (unresolved, or over the limit) | no | no | no | yes |
+
+**Time is local to the spot, and every hourly row carries its date.** A
+forecast is `current` (conditions now, with the spot's local date and time),
+`hourly` (one row per hour, each stamped like `2026-05-18T08:00`), and
+`available_from` / `available_to`, the first and last hour there is any data
+for. The date on a row is what keeps tomorrow's 08:00 from reading as today's.
+`current` and every row also say which day of the week they are (`day`,
+`"Sat"`), since a reader handed a bare date gets that wrong.
+
+`start` and `hours` say which rows come back: `hours` rows beginning at
+`start`. A caller usually does not know what day it is at the spot, so `start`
+takes the day by name: `today`, `tomorrow` or a weekday, with an optional time
+or part of the day (`tomorrow 08:00`, `tomorrow morning`, `saturday`,
+`sat 14:00`, `today 18:00`, or just `18:00` or `evening` for today). A weekday
+is the next one, or today if today is it. Morning starts at 06:00, afternoon
+at 12:00, evening at 17:00 and night at 20:00. It takes a stretch of days too:
+`weekend` (the coming Saturday and Sunday, or what is left of this one),
+`this week` (today to Sunday) and `next week` (the Monday to Sunday after).
+Those return every daytime hour, 08:00 to 20:00, of each day still to come,
+and `hours` is not used. The forecast then carries `period`, which says which
+days that came to at the spot: asked on a Sunday, the weekend is the rest of
+today, and `period` says Saturday has passed. It also takes a local date (`2026-05-18`, the
+start of that day) or date and time (`2026-05-18T08:00`). Either way it is read
+in each spot's own time and takes no zone. Left out, the rows begin now.
+Anything else is refused with what is accepted.
+`hours` defaults to 6; `FORECAST_DEFAULT_HOURS` changes that.
+
+The data reaches two weeks from local midnight today (`FORECAST_DAYS` in
+`app/forecast.py`), which is as far as "next week" can be from any day of this
+one. Every request to Open-Meteo asks for all of it, and the hours wanted are
+picked out afterwards: which dates "Saturday" means is only known once the
+answer says what day it is at the spot. A window that runs past the end comes
+back shorter, and one that begins outside it, before or after, comes back with
+no rows and a `no_data` message saying that `current` is the wind now, not at
+the time asked about. Either way `available_to` says where the data stops, so
+a question about a month from now can be answered with where the forecast
+ends rather than a guess.
 
 **A fuzzy match below a confidence bar is not acted on.** A typo of a known
 spot scores well above it; a coincidental overlap of letters does not
@@ -160,6 +193,53 @@ bodies. Coordinates (to bias matching) and a number of hours aren't accepted yet
 every run asks for 6 hours.
 
 Locally: `python -m app.server`, then open http://localhost:9463/demo.
+
+## Chat page
+
+`https://<PUBLIC_HOST>/chat` puts a model in front of the same tool: ask the way
+you would ask a friend, and the page shows every tool call it made, with the
+exact arguments and the exact response, above the reply. `POST /chat/send`
+carries one message and returns the reply and those calls. Calls are logged with
+client name `wind-chat-web` and the conversation's id as the session id, and
+each tool result in the chat log names the traffic row its call wrote
+(`traffic_call_id`), so a conversation can be followed from what was said to
+what the tool did about it.
+
+The model is any OpenAI-compatible endpoint, named by `CHAT_MODEL` and
+`CHAT_BASE_URL` (`CHAT_API_KEY` when the host wants one). The default is a model
+served locally by [Ollama](https://ollama.com); a deployment points it at a
+hosted one, since this server cannot run a model itself.
+
+It is public and unauthenticated, so it is capped three ways:
+`CHAT_DAILY_MESSAGES` per UTC day across everyone (default 500),
+`CHAT_MAX_MESSAGES` per conversation (default 12), and `CHAT_MAX_SESSIONS` held
+in memory at once (default 200), oldest dropped first and everything forgotten
+after an hour. Messages are up to 500 characters, `application/json` only.
+
+Each exchange is appended to `CHAT_LOG` (default `/var/lib/wind/chat.jsonl`) in
+the same trajectory format the eval harness writes, so what people actually ask
+can be read beside the task set. That file is the page's output, so it has to be
+writable: the server opens it once at startup and refuses to start if it
+cannot, naming the path. `CHAT_LOG=off` runs without recording anything, on
+purpose. A write that fails later loses that one exchange rather than failing
+the visitor; it is counted, and warned about in the server's log on the first
+failure and every tenth after.
+
+An exchange the model could not answer is written down too, with why: `quota`
+when the model refused for its usage limit, `error` for anything else. The
+visitor is told which, since one means wait and the other means it is broken,
+and the reason goes to the server's log.
+
+Locally the default path is not writable, so say where the log goes:
+
+```bash
+ollama pull qwen2.5:7b-instruct
+CHAT_LOG=./chat.jsonl python -m app.server   # or CHAT_LOG=off
+```
+
+The chat page opens in a browser on its own, since a local run has no
+`PUBLIC_HOST` set. `NO_BROWSER=1` stops that; a deployment never opens
+anything.
 
 ## Spot data
 
@@ -235,21 +315,89 @@ response class does. For a change in meaning the schema can't show, bump
 docker compose exec mcp python -c "import sqlite3; print(*sqlite3.connect('file:/var/lib/wind/traffic.db?mode=ro', uri=True).execute('select query,resolution_outcome,match_type,score,forecast_status,error from get_wind_forecast_spots'), sep='\n')"
 ```
 
-Or browse it at `https://<PUBLIC_HOST>/datasette` -- stock
-[Datasette](https://datasette.io), opened read-only, behind a single-admin
-login (`authgate/`, served at `/auth`; see [Deployment](#deployment)).
-Every table and view above appears there as it is created, and the `call_id`
-columns link a call to its spots and its external calls.
-Datasette itself has no auth of its own; `authgate` is a small Flask app
-with no database access at all, sitting entirely in front of it as a
-`forward_auth` gate in the Caddyfile. `/datasette` (no trailing slash)
-redirects to `/datasette/` -- Datasette's own routing needs the slash.
+The server does not serve the log to a browser. To browse it, pull a copy and
+open it here (see [Reading the logs locally](#reading-the-logs-locally)).
 
 Unlike everything else, **this file cannot be regenerated.** It lives on the
-`winddata` volume, never in the image, and there is currently no backup. One
-volume, one box.
+`winddata` volume, never in the image, and the only backup is the snapshots
+below. One volume, one box.
 
 `TRAFFIC_LOG=off` disables it; `TRAFFIC_LOG=<path>` sends it elsewhere.
+
+### Reading the logs locally
+
+The server answers people and writes down what happened; reading it is done on
+a development machine. `scripts/pull_logs.py` copies the two files that cannot
+be regenerated, the traffic log and the [chat page](#chat-page)'s log, into a
+dated folder and points `latest` at it:
+
+```bash
+.venv/bin/python scripts/pull_logs.py --host <ssh host>   # or set WIND_VPS
+```
+
+```
+~/wind-data/2026-10-08/chat.jsonl    # every chat exchange, one trajectory per line
+~/wind-data/2026-10-08/traffic.db    # the traffic log
+~/wind-data/latest -> 2026-10-08
+```
+
+It needs ssh to the server and nothing else. The chat log is append-only and
+copied as it stands; the traffic log may be mid-write, so SQLite's own backup
+makes a consistent copy inside the container and that is what comes back. Both
+are checked on arrival, and `latest` moves only when both are whole. Each pull
+says how much was added since the one before, and says so loudly if a log got
+shorter, which means the server's copy was replaced or lost. `--dir` names the
+checkout on the server (default `wind-spots`) and `--dest` the folder here
+(default `~/wind-data`, outside the repo on purpose: these are real people's
+questions).
+
+Then read them with what is already here:
+
+```bash
+.venv/bin/python -m evals.agent.viewer                             # the Chat log view: see below
+.venv/bin/datasette ~/wind-data/latest/traffic.db -o               # the traffic log, in a browser
+sqlite3 ~/wind-data/latest/traffic.db "select * from get_wind_forecast_spots order by rowid desc limit 20"
+```
+
+The viewer's Chat log view reads `latest/` (see
+[evals/agent/README.md](evals/agent/README.md)). It shows each conversation as
+one chat, opens any tool call onto the traffic rows it wrote, and has a button
+on each exchange to make it into an eval task. What that writes stays in this
+folder, beside the snapshots and never in the repo:
+
+```
+~/wind-data/promotions.jsonl     # which exchange became which eval task
+```
+
+Neither is on the server, so a pull never touches them, and nothing else backs
+them up.
+
+[Datasette](https://datasette.io) is stock and listens on localhost only. Every
+table and view above appears in it, and the `call_id` columns link a call to
+its spots and its external calls. It opens a snapshot, so nothing done there
+can reach the server's log.
+
+Every pull is a full copy, so the dated folders are also the backup. To take
+one a day on a Mac, save this as
+`~/Library/LaunchAgents/com.wind-spots.pull-logs.plist` with the two paths and
+the host filled in, then `launchctl load` it. A day the machine is asleep is
+skipped, and the next pull has everything anyway.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.wind-spots.pull-logs</string>
+  <key>ProgramArguments</key><array>
+    <string>/path/to/wind-spots/.venv/bin/python</string>
+    <string>/path/to/wind-spots/scripts/pull_logs.py</string>
+    <string>--host</string><string>your-ssh-host</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/wind-pull-logs.log</string>
+  <key>StandardErrorPath</key><string>/tmp/wind-pull-logs.log</string>
+</dict></plist>
+```
 
 ## Deployment
 
@@ -261,12 +409,15 @@ containers publish ports — the compose network is the only way in.
 ```
 MCP_PATH=mcp/<generated>      # python3 -c "import secrets; print(secrets.token_urlsafe(24))"
 PUBLIC_HOST=wind.example.com  # must match the Caddyfile site block exactly
-
-AUTHGATE_PASSWORD_HASH=<generated>   # python -m authgate.hash_password
-AUTHGATE_SECRET_KEY=<generated>      # python3 -c "import secrets; print(secrets.token_hex(32))"
-AUTHGATE_SECURE_COOKIES=true         # false only for local http://wind.localhost testing
-AUTHGATE_SESSION_HOURS=12
 ```
+
+`CHAT_LOG` needs no entry: `compose.yaml` sets it to `/var/lib/wind/chat.jsonl`,
+on the `winddata` volume beside the traffic log, and the image creates that
+directory owned by the user the server runs as. Like the traffic log it cannot
+be regenerated, and its only backup is the snapshots pulled from it (see
+[Reading the logs locally](#reading-the-logs-locally)). Set `CHAT_LOG` in `.env` only to move it or to
+turn it off; the `mcp` container will not start if the path cannot be written
+(see [Chat page](#chat-page)).
 
 **There is no auth on the MCP endpoint itself.** `MCP_PATH` is enough of a
 credential for now, and anyone with the URL gets wind numbers and gazetteer
@@ -280,42 +431,10 @@ deploy time.
 
 Add `https://<PUBLIC_HOST><MCP_PATH>` as a custom connector — both values come
 from `.env` on the server. That URL is the only MCP one it answers on; every other
-path (other than `/demo`, `/datasette` and `/auth`, below) is a 404.
+path (other than `/demo` and `/chat`) is a 404.
 
-Then just ask: *"is Crissy on right now?"*, *"wind at 3rd ave and Sherman
+Then just ask: *"is Crissy on right now?"*, *"wind at Tarifa and Dakhla
 tomorrow morning?"* The client calls the tool on its own.
-
-### Traffic log viewer
-
-`datasette` and `authgate` are separate services from `mcp` — neither shares
-code with it, and `authgate` doesn't even share a volume with anything;
-it has no database access at all. A bug in either can't touch the MCP
-endpoint or the traffic log itself.
-
-- **`datasette`**: official `datasette` package, run with `--setting
-  base_url /datasette/` and the `winddata` volume mounted `:ro`. No auth
-  of its own.
-- **`authgate`**: a single-admin login (`werkzeug` password hash from
-  `.env`, never the plaintext; constant-time check; signed HttpOnly
-  `Secure` `SameSite=Strict` session cookie; CSRF on both POST forms;
-  5-failed-attempt lockout for 15 minutes, in-memory per address). Caddy's
-  `forward_auth` calls its `/_authcheck` endpoint before proxying
-  `/datasette/*` through; on a 401/redirect, Caddy relays that straight to
-  the browser, so an unauthenticated visitor lands on `authgate`'s own
-  login page (served at `/auth`) and is bounced back to where they started
-  once they log in.
-
-Generate the password hash once and put it in `.env` — the plaintext is
-never stored:
-
-```bash
-.venv/bin/pip install -r authgate/requirements.txt   # first time only
-.venv/bin/python -m authgate.hash_password
-```
-
-To rotate the password, generate a new hash and restart `authgate`; restart
-it with a new `AUTHGATE_SECRET_KEY` at the same time to invalidate existing
-sessions.
 
 ## Attribution
 

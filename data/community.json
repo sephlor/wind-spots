@@ -3485,7 +3485,9 @@
     "lat": -33.8305763,
     "lon": 18.4822982,
     "slug": "dolphin-beach",
-    "aliases": [],
+    "aliases": [
+      "kite beach"
+    ],
     "region": {
       "country": "ZA",
       "state": null,

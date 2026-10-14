@@ -34,9 +34,10 @@ import sqlite3
 import threading
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from dataclasses import astuple, dataclass, fields
+from dataclasses import astuple, dataclass, field, fields
 from datetime import datetime, timezone
 
 from pydantic_core import to_jsonable_python
@@ -316,11 +317,58 @@ def _dumps(value: object) -> str | None:
     return json.dumps(value, default=str)
 
 
+@dataclass
+class CallWatch:
+    """The call rows written while a `watch_calls` block was open."""
+
+    session_id: str | None = None
+    ids: list[int] = field(default_factory=list)
+
+    @property
+    def call_id(self) -> int | None:
+        """The row one tool call produced: the only one seen, or None. Two
+        rows means something else was writing at the same time, and a link
+        that might be to the wrong row is worse than none."""
+        return self.ids[0] if len(self.ids) == 1 else None
+
+
+@contextmanager
+def watch_calls(log: "TrafficLog | None", *, session_id: str | None = None) -> Iterator[CallWatch]:
+    """Collect the id of each call row `log` writes while the block runs.
+
+    This is how whoever made a tool call learns which row it became, so a
+    record of the call can point at it:
+
+        with watch_calls(log, session_id=conversation_id) as watch:
+            await call_the_tool(...)
+        row = watch.call_id
+
+    It follows the log rather than the caller's task, so it works when the
+    tool runs somewhere else in the process, as it does behind an MCP client.
+    `session_id` narrows it to rows written for that session, which is what
+    keeps one conversation from collecting another's rows on a server that is
+    answering several at once. With no log, or one that is switched off or
+    failing, nothing is collected and `call_id` is None.
+    """
+    watch = CallWatch(session_id=session_id)
+    if log is None:
+        yield watch
+        return
+    with log._lock:
+        log._watches.append(watch)
+    try:
+        yield watch
+    finally:
+        with log._lock:
+            log._watches.remove(watch)
+
+
 class TrafficLog:
     def __init__(self, path: pathlib.Path | None) -> None:
         self.path = path
         self._lock = threading.Lock()
         self._warned = False
+        self._watches: list[CallWatch] = []
 
     @classmethod
     def from_env(cls) -> "TrafficLog":
@@ -461,11 +509,12 @@ class TrafficLog:
         exception: str | None = None,
         client_name: str | None = None,
         session_id: str | None = None,
-    ) -> None:
+    ) -> int | None:
         """Write one call, its spots, and the external calls it made in one
-        transaction. Never raises -- logging cannot fail a request."""
+        transaction, and return the call row's id, or None if nothing was
+        written. Never raises -- logging cannot fail a request."""
 
-        def insert(conn: sqlite3.Connection) -> None:
+        def insert(conn: sqlite3.Connection) -> int:
             schema_id = None
             if schema is not None:
                 schema_hash, schema_json = schema
@@ -492,19 +541,27 @@ class TrafficLog:
                 INSERT_EXTERNAL_CALL,
                 [(cursor.lastrowid, *astuple(call)) for call in external_calls],
             )
+            return cursor.lastrowid
 
-        self._write(insert)
+        call_id = self._write(insert)
+        if call_id is not None:
+            with self._lock:
+                for watch in self._watches:
+                    if watch.session_id is None or watch.session_id == session_id:
+                        watch.ids.append(call_id)
+        return call_id
 
     def record_external_call(self, record: ExternalCallRecord) -> None:
         """Write one outbound call made outside any tool call, so with no
         `call_id`. Never raises -- logging cannot fail a request."""
         self._write(lambda conn: conn.execute(INSERT_EXTERNAL_CALL, (None, *astuple(record))))
 
-    def _write(self, insert: Callable[[sqlite3.Connection], object]) -> None:
-        """Run `insert` in one transaction against the log. Never raises --
-        logging cannot fail a request."""
+    def _write(self, insert: Callable[[sqlite3.Connection], object]):
+        """Run `insert` in one transaction against the log and return what it
+        returned, or None if the log is off or could not be written. Never
+        raises -- logging cannot fail a request."""
         if self.path is None:
-            return
+            return None
         try:
             with self._lock:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -512,10 +569,11 @@ class TrafficLog:
                 try:
                     conn.executescript(SCHEMA)
                     with conn:
-                        insert(conn)
+                        return insert(conn)
                 finally:
                     conn.close()
         except Exception:
             if not self._warned:
                 self._warned = True
                 logger.warning("Traffic log unavailable at %s; continuing.", self.path)
+            return None

@@ -11,7 +11,7 @@ from mcp.client import Client
 from mcp.types import Implementation
 
 import app.server as server
-from app.audit import SpotRecord, TrafficLog, schema_fingerprint
+from app.audit import SpotRecord, TrafficLog, schema_fingerprint, watch_calls
 from app.forecast import CurrentConditions, Forecast, ForecastUnavailable
 from app.gazetteer import Gazetteer, load_spots
 from app.resolver import Resolver
@@ -22,6 +22,7 @@ UNKNOWN_SPOT = "xqzjv kwpq"  # matches nothing, not even fuzzy
 FORECAST = Forecast(
     current=CurrentConditions(
         time="2026-09-16T14:00",
+        day="Wed",
         wind_speed_kt=18.0,
         wind_gusts_kt=24.0,
         wind_direction_deg=270.0,
@@ -29,6 +30,8 @@ FORECAST = Forecast(
         temperature_f=62.0,
     ),
     hourly=(),
+    available_from="2026-09-16T00:00",
+    available_to="2026-09-17T23:00",
 )
 
 
@@ -164,6 +167,76 @@ def test_decorator_logs_a_cancelled_call(tmp_path):
     assert json.loads(call["request_json"]) == {"spots": ["a"]}
 
 
+# --- Learning which row a call wrote -----------------------------------------
+
+
+def write_for(log, session_id=None):
+    return log.record_call(
+        ts="2026-09-16T00:00:00.000+00:00",
+        duration_ms=5,
+        schema=schema_fingerprint(SCHEMA),
+        request={"spots": ["x"], "hours": 3, "near": None},
+        response=None,
+        spots=[],
+        session_id=session_id,
+    )
+
+
+def test_a_watch_names_the_row_written_while_it_was_open(tmp_path):
+    db = tmp_path / "traffic.db"
+    log = TrafficLog(db)
+    write_for(log)
+
+    with watch_calls(log) as watch:
+        written = write_for(log)
+    write_for(log)
+
+    assert watch.call_id == written == 2
+    assert [row["id"] for row in rows(db, "SELECT id FROM get_wind_forecast_calls")] == [1, 2, 3]
+
+
+def test_a_watch_on_one_session_ignores_rows_written_for_another(tmp_path):
+    log = TrafficLog(tmp_path / "traffic.db")
+
+    with watch_calls(log, session_id="mine") as mine, watch_calls(log, session_id="theirs") as theirs:
+        write_for(log, "theirs")
+        write_for(log, "mine")
+        write_for(log)
+
+    assert (mine.call_id, theirs.call_id) == (2, 1)
+
+
+def test_two_rows_in_one_watch_is_no_answer_rather_than_a_guess(tmp_path):
+    log = TrafficLog(tmp_path / "traffic.db")
+
+    with watch_calls(log) as watch:
+        write_for(log)
+        write_for(log)
+
+    assert watch.ids == [1, 2]
+    assert watch.call_id is None
+
+
+@pytest.mark.parametrize("log", [None, TrafficLog(None)], ids=["no log", "switched off"])
+def test_nothing_is_named_when_nothing_is_written(log):
+    with watch_calls(log) as watch:
+        if log is not None:
+            assert write_for(log) is None
+
+    assert watch.call_id is None
+
+
+def test_a_log_that_cannot_be_written_names_no_row(tmp_path):
+    in_the_way = tmp_path / "file"
+    in_the_way.write_text("")
+    log = TrafficLog(in_the_way / "traffic.db")
+
+    with watch_calls(log) as watch:
+        assert write_for(log) is None
+
+    assert watch.call_id is None
+
+
 # --- Through the MCP server ------------------------------------------------
 
 
@@ -185,7 +258,7 @@ def db(tmp_path, monkeypatch):
 
 @pytest.fixture
 def forecast_ok(monkeypatch):
-    async def fake(client, lat, lon, hours, log):
+    async def fake(client, lat, lon, hours, log, start=None):
         return FORECAST
 
     monkeypatch.setattr(server, "fetch_forecast", fake)
@@ -203,7 +276,7 @@ def call_tool(arguments):
 
 def test_ctx_is_not_part_of_the_tool_schema():
     [tool] = asyncio.run(server.mcp.list_tools())
-    assert sorted(tool.input_schema["properties"]) == ["hours", "near", "spots"]
+    assert sorted(tool.input_schema["properties"]) == ["hours", "near", "spots", "start"]
 
 
 def test_output_schema_is_published():
@@ -330,7 +403,7 @@ def test_calls_share_a_schema_version(db, forecast_ok):
 
 
 def test_forecast_failure_keeps_resolution(db, monkeypatch):
-    async def fail(client, lat, lon, hours, log):
+    async def fail(client, lat, lon, hours, log, start=None):
         raise ForecastUnavailable("Open-Meteo timed out.")
 
     monkeypatch.setattr(server, "fetch_forecast", fail)
@@ -385,7 +458,7 @@ def external_rows(db):
 
 
 def test_external_calls_carry_the_id_of_the_tool_call_that_made_them(db, monkeypatch):
-    async def fetch(client, lat, lon, hours, log):
+    async def fetch(client, lat, lon, hours, log, start=None):
         async with log.logged_external_call(provider="test", purpose="forecast", lat=lat, lon=lon):
             return FORECAST
 
@@ -434,3 +507,39 @@ def test_external_call_outside_a_tool_call_has_no_call_id(tmp_path):
     [call] = external_rows(db)
     assert call["call_id"] is None
     assert (call["provider"], call["purpose"], call["query"]) == ("test", "geocode", "tarifa")
+
+
+def test_an_agent_run_records_the_row_each_tool_call_wrote(db, forecast_ok):
+    """The eval loop reaches the tool through an MCP client, so the tool runs
+    in another task; the link has to survive that."""
+    from evals.agent.agent import run_task
+    from evals.agent.providers import ToolCall, Turn
+
+    class Scripted:
+        model = "scripted"
+
+        def conversation(self, *, system_prompt, tools):
+            return self
+
+        async def say(self, text):
+            return Turn(text=None, tool_calls=[ToolCall(id="call_0", name="get_wind_forecast", args={"spots": [KNOWN_SPOT]})], usage={})
+
+        async def give_tool_results(self, results):
+            return Turn(text="18 knots.", usage={})
+
+    async def run(traffic):
+        async with Client(server.mcp) as client:
+            return await run_task(
+                {"id": "t", "prompt": "is crissy on?"}, provider=Scripted(), mcp_client=client,
+                max_user_turns=0, traffic=traffic,
+            )
+
+    linked = asyncio.run(run(server.TRAFFIC_LOG))
+    unlinked = asyncio.run(run(None))
+
+    [first, second] = rows(db, "SELECT id FROM get_wind_forecast_calls ORDER BY id")
+    [result] = [step for step in linked.steps if step["type"] == "tool_result"]
+    assert result["traffic_call_id"] == first["id"]
+    [result] = [step for step in unlinked.steps if step["type"] == "tool_result"]
+    assert result["traffic_call_id"] is None
+

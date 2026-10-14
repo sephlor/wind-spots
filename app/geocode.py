@@ -23,6 +23,7 @@ import httpx
 
 from app.audit import TrafficLog
 from app.ratelimit import BudgetExhausted, DailyBudget
+from app.replay import geocode_replay
 
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 
@@ -45,6 +46,19 @@ _BUDGET = DailyBudget(DAILY_CALL_BUDGET, name="Open-Meteo geocoding")
 # name happily returns Mount Diablo, an exact match that the resolver's name
 # check can't turn away.
 _NON_WATER_FEATURE_PREFIXES = ("MT", "PK", "RDGE", "SPUR", "SLP", "VLC", "PASS", "HLL")
+
+
+def open_meteo_geocoding_client() -> httpx.AsyncClient:
+    """The client names are looked up with.
+
+    While forecasts are being replayed from a recording, so are these: see
+    app/replay.py. Decided per call, because a run can turn replay on long
+    after the server and its resolver were built.
+    """
+    recording = geocode_replay()
+    if recording is None:
+        return httpx.AsyncClient()
+    return httpx.AsyncClient(transport=recording.transport())
 
 
 @dataclass(frozen=True)
@@ -100,15 +114,30 @@ def _parse(data: object) -> tuple[GeocodeResult, ...]:
     return tuple(found)
 
 
+def search_params(name: str) -> dict:
+    """What Open-Meteo's geocoder is asked for one name."""
+    return {"name": name, "count": RESULT_POOL, "language": "en", "format": "json"}
+
+
 class OpenMeteoGeocoder:
     """
     Open-Meteo's geocoding API, backed by GeoNames. Good for named towns and
     official features; it misses hyperlocal beach names.
     """
 
-    def __init__(self, log: TrafficLog, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        log: TrafficLog,
+        client: httpx.AsyncClient | None = None,
+        *,
+        clients=open_meteo_geocoding_client,
+    ) -> None:
+        """`client` is one client used for every lookup. Without it, `clients`
+        is called for a fresh one each time, which is what lets replay be
+        switched on and off under a geocoder that already exists."""
         self._log = log
         self._client = client
+        self._clients = clients
 
     async def geocode(self, name: str) -> tuple[GeocodeResult, ...]:
         """
@@ -137,8 +166,8 @@ class OpenMeteoGeocoder:
         return ()
 
     async def _get(self, name: str) -> httpx.Response:
-        params = {"name": name, "count": RESULT_POOL, "language": "en", "format": "json"}
+        params = search_params(name)
         if self._client is not None:
             return await self._client.get(GEOCODING_URL, params=params, timeout=TIMEOUT_SECONDS)
-        async with httpx.AsyncClient() as client:
+        async with self._clients() as client:
             return await client.get(GEOCODING_URL, params=params, timeout=TIMEOUT_SECONDS)

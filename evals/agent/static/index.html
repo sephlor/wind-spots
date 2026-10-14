@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wind agent evals</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<header>
+  <h1>Wind agent evals</h1>
+  <nav id="nav" aria-label="View"></nav>
+</header>
+<p id="problem" class="problem" role="alert" hidden></p>
+
+<section id="view-tasks" hidden>
+  <p id="tasks-about" class="small"></p>
+  <div class="split">
+    <div id="tasks-table" class="table"></div>
+    <section id="task-form" class="detail"></section>
+  </div>
+</section>
+
+<section id="view-eval" hidden>
+  <div class="pick">
+    <select id="eval-run" aria-label="Eval run"></select>
+    <label class="small" for="eval-other">compare with</label>
+    <select id="eval-other" aria-label="Eval run to compare with"></select>
+  </div>
+  <div id="eval-summary"></div>
+  <div class="filters">
+    <select id="eval-failure" aria-label="Failure mode"></select>
+    <input id="eval-search" type="search" placeholder="task id or text" aria-label="Search">
+    <span id="eval-shown" class="small"></span>
+  </div>
+  <div class="split">
+    <div id="eval-table" class="table"></div>
+    <section id="eval-detail" class="detail" data-empty="Click a run to read it."></section>
+  </div>
+</section>
+
+<section id="view-chat" hidden>
+  <p id="chat-about" class="small"></p>
+  <div class="split">
+    <div id="chat-table" class="table"></div>
+    <section id="chat-detail" class="detail" data-empty="Click a conversation to read it."></section>
+  </div>
+</section>
+
+<script src="static/core.js"></script>
+<script src="static/trajectory.js"></script>
+<script src="static/traffic.js"></script>
+<script src="static/tasks.js"></script>
+<script src="static/runs.js"></script>
+<script src="static/chat.js"></script>
+<script src="static/main.js"></script>
+</body>
+</html>

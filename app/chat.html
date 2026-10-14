@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Wind chat demo</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  #log { display: flex; flex-direction: column; gap: .75rem; margin: 1.5rem 0; }
+  .turn { padding: .6rem .8rem; border-radius: 8px; white-space: pre-wrap; }
+  .you { background: rgba(80,140,255,.14); align-self: flex-end; max-width: 85%; }
+  .bot { background: rgba(127,127,127,.12); align-self: flex-start; max-width: 95%; }
+  form { display: flex; gap: .5rem; position: sticky; bottom: 1rem; }
+  input { flex: 1; min-width: 0; padding: .6rem; font: inherit; }
+  button { padding: .6rem 1rem; font: inherit; }
+  .small { font-size: .85rem; opacity: .75; }
+  .error { color: #b3261e; }
+</style>
+</head>
+<body>
+<h1>Wind chat demo</h1>
+<p>Ask about the wind at a kite, windsurf or wing spot the way you would ask a
+friend: name the spot and say when you want to go.</p>
+
+<div id="log"></div>
+
+<form id="form">
+  <input id="message" maxlength="500" placeholder="e.g. is Tarifa worth it tomorrow morning?" required autofocus>
+  <button id="send" type="submit">Send</button>
+</form>
+
+<p class="small">Spots are matched to known locations or geocoded. Add a city or
+region if the name is a common one. Forecasts are from Open-Meteo. This is a small demo, so messages
+are limited per day. Chats are logged to make minor improvements. No name,
+account, IP address or device details are stored with them, only what you type,
+so leave out anything personal.</p>
+
+<script>
+const log = document.getElementById("log");
+const form = document.getElementById("form");
+const input = document.getElementById("message");
+const send = document.getElementById("send");
+let session = null;
+
+function add(className, text) {
+  const node = document.createElement("div");
+  node.className = "turn " + className;
+  node.textContent = text;
+  log.appendChild(node);
+  node.scrollIntoView({ block: "end" });
+  return node;
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = input.value.trim();
+  if (!message) return;
+
+  add("you", message);
+  input.value = "";
+  input.disabled = send.disabled = true;
+  const waiting = add("bot", "…");
+
+  try {
+    const response = await fetch("/chat/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, session }),
+    });
+    const data = await response.json();
+    waiting.remove();
+    if (!response.ok) {
+      add("bot error", data.error || "Something went wrong.");
+    } else {
+      session = data.session;
+      add("bot", data.reply);
+    }
+  } catch (error) {
+    waiting.remove();
+    add("bot error", "Could not reach the server.");
+  } finally {
+    input.disabled = send.disabled = false;
+    input.focus();
+  }
+});
+</script>
+</body>
+</html>

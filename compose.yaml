@@ -2,6 +2,10 @@ services:
   mcp:
     build: .
     env_file: .env
+    environment:
+      # On the winddata volume, so conversations outlive the container. A
+      # CHAT_LOG in .env still wins.
+      CHAT_LOG: ${CHAT_LOG:-/var/lib/wind/chat.jsonl}
     expose:
       - "9463"
     volumes:
@@ -26,41 +30,6 @@ services:
       start_period: 5s
       retries: 3
 
-  authgate:
-    build:
-      context: .
-      dockerfile: authgate/Dockerfile
-    env_file: .env
-    expose:
-      - "8000"
-    restart: unless-stopped
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=3)"
-      interval: 30s
-      timeout: 5s
-      start_period: 5s
-      retries: 3
-
-  datasette:
-    build:
-      context: .
-      dockerfile: datasette/Dockerfile
-    expose:
-      - "8001"
-    volumes:
-      - winddata:/var/lib/wind:ro
-    restart: unless-stopped
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/datasette/', timeout=3)"
-      interval: 30s
-      timeout: 5s
-      start_period: 5s
-      retries: 3
-
   caddy:
     image: caddy:2-alpine
     ports:
@@ -73,13 +42,6 @@ services:
     depends_on:
       mcp:
         condition: service_healthy
-      # Not service_healthy for either: a problem in a read-only viewer
-      # should never block Caddy from starting (and serving the MCP
-      # endpoint).
-      authgate:
-        condition: service_started
-      datasette:
-        condition: service_started
     restart: unless-stopped
 
 volumes:

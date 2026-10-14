@@ -1,52 +1,77 @@
-"""The agent loop against the real MCP server, with a scripted stand-in for Gemini.
+"""The agent loop against the real MCP server, with a scripted stand-in for the model.
 
-No network: the fake model returns canned responses, and the tasks only use
+No network: the fake provider returns canned turns, and the tasks only use
 names that fail to resolve, so the server never fetches a forecast.
 """
 
 import asyncio
 
-import pytest
+from mcp.client import Client
 
-types = pytest.importorskip("google.genai.types")
-
-from google.genai import errors  # noqa: E402
-from mcp.client import Client  # noqa: E402
-
-from agent_evals.agent import QUOTA_WAITS, quota_violation, run_task, tool_payload  # noqa: E402
-from agent_evals.trajectory import StopReason  # noqa: E402
-from app.server import mcp  # noqa: E402
+from evals.agent.agent import run_task, tool_payload
+from evals.agent.providers import DailyQuotaSpent, ToolCall, Turn
+from evals.agent.trajectory import StopReason
+from app.server import mcp
 
 UNKNOWN = "Wobbly Pelican Beach"
 
+TASK_WITH_CONTEXT = {
+    "id": "t2",
+    "prompt": "how's Long Beach?",
+    "user_context": "You are in Brooklyn and mean the Long Beach in New York.",
+}
 
-def reply(*parts, prompt_tokens=100, output_tokens=10):
-    return types.GenerateContentResponse(
-        candidates=[types.Candidate(content=types.Content(role="model", parts=list(parts)))],
-        usage_metadata=types.GenerateContentResponseUsageMetadata(
-            prompt_token_count=prompt_tokens, candidates_token_count=output_tokens
-        ),
+
+def says(text) -> Turn:
+    return Turn(text=text, usage={"input_tokens": 100, "output_tokens": 10})
+
+
+def wants(name, **args) -> Turn:
+    return Turn(
+        text=None,
+        tool_calls=[ToolCall(id="call_0", name=name, args=args)],
+        usage={"input_tokens": 100, "output_tokens": 10},
     )
 
 
-def call(name, **args):
-    return types.Part(function_call=types.FunctionCall(name=name, args=args))
+class FakeProvider:
+    """Plays back scripted turns and answers, and remembers what it was sent."""
 
+    model = "fake"
 
-class FakeGemini:
-    """Plays back scripted responses and remembers what it was sent."""
+    def __init__(self, turns, answers=(), fail_with=None):
+        self.turns = list(turns)
+        self.answers = list(answers)
+        self.sent = []          # what the loop said or handed back
+        self.asked = []         # prompts the stand-in user was given
+        self.tools = None
+        self.fail_with = fail_with
 
-    def __init__(self, responses):
-        self._responses = list(responses)
-        self.requests = []
-        self.aio = self
-        self.models = self
+    def conversation(self, *, system_prompt, tools):
+        self.system_prompt = system_prompt
+        self.tools = tools
+        return self
 
-    async def generate_content(self, *, model, contents, config):
-        self.requests.append({"contents": list(contents), "config": config})
-        if not self._responses:
+    async def say(self, text):
+        self.sent.append(("say", text))
+        return self._next()
+
+    async def give_tool_results(self, results):
+        self.sent.append(("tools", results))
+        return self._next()
+
+    async def ask(self, *, system_prompt, prompt):
+        self.asked.append(prompt)
+        if not self.answers:
+            raise RuntimeError("no answers left")
+        return self.answers.pop(0)
+
+    def _next(self) -> Turn:
+        if self.fail_with is not None:
+            raise self.fail_with
+        if not self.turns:
             raise RuntimeError("script ran out")
-        return self._responses.pop(0)
+        return self.turns.pop(0)
 
 
 def run(fake, max_turns=6, max_user_turns=0, task=None):
@@ -54,8 +79,7 @@ def run(fake, max_turns=6, max_user_turns=0, task=None):
         async with Client(mcp) as client:
             return await run_task(
                 task or {"id": "t1", "prompt": f"wind at {UNKNOWN}?"},
-                model_client=fake,
-                model="fake",
+                provider=fake,
                 mcp_client=client,
                 max_turns=max_turns,
                 max_user_turns=max_user_turns,
@@ -64,13 +88,16 @@ def run(fake, max_turns=6, max_user_turns=0, task=None):
     return asyncio.run(go())
 
 
+def test_a_run_is_given_the_prompt_the_chat_page_serves():
+    from app.chat import SYSTEM_PROMPT
+
+    trajectory = run(FakeProvider([says("Which spot?")]))
+
+    assert trajectory.system_prompt == SYSTEM_PROMPT
+
+
 def test_a_tool_call_then_an_answer_is_recorded_step_by_step():
-    fake = FakeGemini(
-        [
-            reply(call("get_wind_forecast", spots=[UNKNOWN])),
-            reply(types.Part(text="I couldn't find that spot.")),
-        ]
-    )
+    fake = FakeProvider([wants("get_wind_forecast", spots=[UNKNOWN]), says("I couldn't find that spot.")])
 
     trajectory = run(fake)
 
@@ -86,23 +113,22 @@ def test_a_tool_call_then_an_answer_is_recorded_step_by_step():
     assert trajectory.usage == {"input_tokens": 200, "output_tokens": 20}
 
 
-def test_the_model_sees_the_tool_as_mcp_publishes_it_and_gets_the_result_back():
-    fake = FakeGemini(
-        [reply(call("get_wind_forecast", spots=[UNKNOWN])), reply(types.Part(text="done"))]
-    )
+def test_the_model_is_given_the_tools_as_mcp_publishes_them_and_gets_the_result_back():
+    fake = FakeProvider([wants("get_wind_forecast", spots=[UNKNOWN]), says("done")])
 
     run(fake)
 
-    [declaration] = fake.requests[0]["config"].tools[0].function_declarations
-    assert declaration.name == "get_wind_forecast"
-    assert "spots" in declaration.parameters_json_schema["properties"]
-    function_response = fake.requests[1]["contents"][-1].parts[0].function_response
-    assert function_response.name == "get_wind_forecast"
-    assert function_response.response["forecasts"][0]["spot"] == UNKNOWN
+    [tool] = fake.tools
+    assert tool.name == "get_wind_forecast"
+    assert "spots" in tool.input_schema["properties"]
+    kind, results = fake.sent[1]
+    assert kind == "tools"
+    assert results[0].payload["forecasts"][0]["spot"] == UNKNOWN
+    assert results[0].is_error is False
 
 
 def test_a_run_that_keeps_calling_tools_stops_at_max_turns():
-    fake = FakeGemini([reply(call("get_wind_forecast", spots=[UNKNOWN])) for _ in range(2)])
+    fake = FakeProvider([wants("get_wind_forecast", spots=[UNKNOWN]) for _ in range(2)])
 
     trajectory = run(fake, max_turns=2)
 
@@ -112,7 +138,7 @@ def test_a_run_that_keeps_calling_tools_stops_at_max_turns():
 
 
 def test_a_tool_that_does_not_exist_comes_back_as_an_error_the_model_can_see():
-    fake = FakeGemini([reply(call("get_tide_table", spot="Crissy")), reply(types.Part(text="sorry"))])
+    fake = FakeProvider([wants("get_tide_table", spot="Crissy"), says("sorry")])
 
     trajectory = run(fake)
 
@@ -121,11 +147,18 @@ def test_a_tool_that_does_not_exist_comes_back_as_an_error_the_model_can_see():
 
 
 def test_a_model_api_failure_is_recorded_not_raised():
-    trajectory = run(FakeGemini([]))
+    trajectory = run(FakeProvider([]))
 
     assert trajectory.stop_reason is StopReason.ERROR
     assert "script ran out" in trajectory.error
     assert trajectory.steps == [{"type": "user", "text": f"wind at {UNKNOWN}?", "simulated": False}]
+
+
+def test_a_spent_daily_quota_ends_the_run_with_its_own_stop_reason():
+    trajectory = run(FakeProvider([], fail_with=DailyQuotaSpent("RequestsPerDay: gone")))
+
+    assert trajectory.stop_reason is StopReason.QUOTA
+    assert "PerDay" in trajectory.error
 
 
 def test_tool_payload_wraps_non_object_results():
@@ -137,115 +170,14 @@ def test_tool_payload_wraps_non_object_results():
     assert tool_payload(Result()) == (False, {"result": "hi"})
 
 
-def quota_error(quota_id, retry_delay="20s"):
-    return errors.ClientError(
-        429,
-        {
-            "error": {
-                "code": 429,
-                "message": "You exceeded your current quota.",
-                "status": "RESOURCE_EXHAUSTED",
-                "details": [
-                    {
-                        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
-                        "violations": [{"quotaId": quota_id, "quotaValue": "20"}],
-                    },
-                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry_delay},
-                ],
-            }
-        },
-    )
-
-
-class FailingGemini(FakeGemini):
-    """Raises the given exceptions in order, then falls back to the scripted responses."""
-
-    def __init__(self, failures, responses=()):
-        super().__init__(responses)
-        self._failures = list(failures)
-
-    async def generate_content(self, *, model, contents, config):
-        if self._failures:
-            self.requests.append({"contents": list(contents), "config": config})
-            raise self._failures.pop(0)
-        return await super().generate_content(model=model, contents=contents, config=config)
-
-
-def run_with_sleep(fake):
-    slept = []
-
-    async def sleep(seconds):
-        slept.append(seconds)
-
-    async def go():
-        async with Client(mcp) as client:
-            return await run_task(
-                {"id": "t1", "prompt": "wind?"},
-                model_client=fake,
-                model="fake",
-                mcp_client=client,
-                max_user_turns=0,
-                sleep=sleep,
-            )
-
-    return asyncio.run(go()), slept
-
-
-def test_a_per_day_quota_stops_the_task_without_waiting():
-    fake = FailingGemini([quota_error("GenerateRequestsPerDayPerProjectPerModel-FreeTier")])
-
-    trajectory, slept = run_with_sleep(fake)
-
-    assert trajectory.stop_reason is StopReason.QUOTA
-    assert "PerDay" in trajectory.error
-    assert slept == []
-    assert len(fake.requests) == 1
-
-
-def test_a_per_minute_quota_is_waited_out_and_the_task_continues():
-    fake = FailingGemini(
-        [quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "20s")],
-        [reply(types.Part(text="light and variable"))],
-    )
-
-    trajectory, slept = run_with_sleep(fake)
-
-    assert trajectory.stop_reason is StopReason.FINAL_ANSWER
-    assert slept == [21.0]
-
-
-def test_a_per_minute_quota_that_never_clears_ends_as_an_error():
-    fake = FailingGemini([quota_error("GenerateRequestsPerMinutePerProjectPerModel-FreeTier")] * 9)
-
-    trajectory, slept = run_with_sleep(fake)
-
-    assert trajectory.stop_reason is StopReason.ERROR
-    assert "429" in trajectory.error
-    assert len(slept) == QUOTA_WAITS
-    assert len(fake.requests) == QUOTA_WAITS + 1
-
-
-def test_quota_violation_reads_the_id_and_delay_from_anywhere_in_the_payload():
-    assert quota_violation(quota_error("SomeQuota-FreeTier", "7.5s")) == ("SomeQuota-FreeTier", 7.5)
-    assert quota_violation(errors.ClientError(429, {"error": {"message": "no details"}})) == (None, None)
-
-
-TASK_WITH_CONTEXT = {
-    "id": "t2",
-    "prompt": "how's Long Beach?",
-    "user_context": "You are in Brooklyn and mean the Long Beach in New York.",
-}
-
-
 def test_the_stand_in_user_answers_a_question_and_the_agent_carries_on():
-    fake = FakeGemini(
+    fake = FakeProvider(
         [
-            reply(types.Part(text="Which Long Beach do you mean?")),
-            reply(types.Part(text="I'm in Brooklyn, the New York one.")),  # the stand-in user
-            reply(call("get_wind_forecast", spots=["Long Beach"])),
-            reply(types.Part(text="Long Beach NY is light today.")),
-            reply(types.Part(text="DONE")),  # the stand-in user again
-        ]
+            says("Which Long Beach do you mean?"),
+            wants("get_wind_forecast", spots=["Long Beach"]),
+            says("Long Beach NY is light today."),
+        ],
+        answers=["I'm in Brooklyn, the New York one.", "DONE"],
     )
 
     trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
@@ -264,7 +196,7 @@ def test_the_stand_in_user_answers_a_question_and_the_agent_carries_on():
 
 
 def test_a_conversation_that_keeps_going_stops_at_max_user_turns():
-    fake = FakeGemini([reply(types.Part(text="Which one?")), reply(types.Part(text="the NY one"))] * 4)
+    fake = FakeProvider([says("Which one?")] * 4, answers=["the NY one"] * 4)
 
     trajectory = run(fake, max_turns=8, max_user_turns=2, task=TASK_WITH_CONTEXT)
 
@@ -273,30 +205,23 @@ def test_a_conversation_that_keeps_going_stops_at_max_user_turns():
 
 
 def test_the_stand_in_user_is_shown_the_words_only_and_what_it_knows():
-    fake = FakeGemini(
-        [
-            reply(call("get_wind_forecast", spots=["Long Beach"])),
-            reply(types.Part(text="Which Long Beach?")),
-            reply(types.Part(text="DONE")),
-        ]
+    fake = FakeProvider(
+        [wants("get_wind_forecast", spots=["Long Beach"]), says("Which Long Beach?")],
+        answers=["DONE"],
     )
 
     run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
 
-    prompt = fake.requests[-1]["contents"][0].parts[0].text
+    [prompt] = fake.asked
     assert "You are in Brooklyn" in prompt
     assert "Assistant: Which Long Beach?" in prompt
     assert "get_wind_forecast" not in prompt
-    assert fake.requests[-1]["config"].tools is None
 
 
 def test_a_sign_off_at_the_end_of_a_message_still_gets_an_answer():
-    fake = FakeGemini(
-        [
-            reply(types.Part(text="Gusts to 14 knots at 6pm.")),
-            reply(types.Part(text="Is that enough for a 12m kite? DONE")),  # the stand-in user
-            reply(types.Part(text="Marginal on a twin tip.")),
-        ]
+    fake = FakeProvider(
+        [says("Gusts to 14 knots at 6pm."), says("Marginal on a twin tip.")],
+        answers=["Is that enough for a 12m kite? DONE"],
     )
 
     trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
@@ -305,15 +230,42 @@ def test_a_sign_off_at_the_end_of_a_message_still_gets_an_answer():
     assert trajectory.final_answer == "Marginal on a twin tip."
     assert trajectory.stop_reason is StopReason.FINAL_ANSWER
     # The conversation ends there: the stand-in user is not asked again.
-    assert len(fake.requests) == 3
+    assert len(fake.asked) == 1
 
 
 def test_a_sign_off_on_its_own_ends_the_conversation():
-    fake = FakeGemini(
-        [reply(types.Part(text="Gusts to 14 knots.")), reply(types.Part(text="done."))]
-    )
+    fake = FakeProvider([says("Gusts to 14 knots.")], answers=["done."])
 
     trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
 
     assert [step["type"] for step in trajectory.steps] == ["user", "model"]
     assert trajectory.stop_reason is StopReason.FINAL_ANSWER
+
+
+def test_a_reply_with_no_words_and_no_tool_call_is_not_an_answer():
+    fake = FakeProvider([says(""), says("  ")])
+
+    trajectory = run(fake, max_user_turns=3, task=TASK_WITH_CONTEXT)
+
+    assert trajectory.stop_reason is StopReason.NO_ANSWER
+    assert trajectory.final_answer is None
+    # It stops there: the stand-in user has nothing to reply to.
+    assert len(fake.asked) == 0
+
+
+def test_a_run_remembers_the_recording_it_was_given():
+    fake = FakeProvider([says("11 knots.")])
+
+    async def go():
+        async with Client(mcp) as client:
+            return await run_task(
+                {"id": "t1", "prompt": "wind?"},
+                provider=fake,
+                mcp_client=client,
+                max_user_turns=0,
+                forecasts={"name": "bay-afternoon", "recorded_at": "2026-10-07T22:00:00Z", "spots": 30},
+            )
+
+    trajectory = asyncio.run(go())
+
+    assert trajectory.to_dict()["forecasts"]["name"] == "bay-afternoon"

@@ -2,5 +2,4 @@ mcp>=2
 httpx
 pydantic>=2.11
 rapidfuzz
-pytest
 

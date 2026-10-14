@@ -17,6 +17,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Code
 COPY --chown=wind:wind app/ app/
 COPY --chown=wind:wind data/ data/
+# The chat page borrows the eval harness's model providers and trajectory
+# format. Named one by one on purpose: the rest of that package is the harness
+# itself, and its recordings and graded runs have no business in a server image.
+COPY --chown=wind:wind evals/agent/__init__.py evals/agent/providers.py \
+     evals/agent/openai_chat.py evals/agent/trajectory.py evals/agent/
 
 USER wind
 

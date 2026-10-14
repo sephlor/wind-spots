@@ -2,5 +2,9 @@
 __pycache__/
 *.db*
 .env
+.DS_Store
+# Where the README says to point CHAT_LOG for a local run.
+/chat.jsonl
 
-agent_evals/runs/
+# Every eval run writes a file here.
+evals/agent/runs/

@@ -26,10 +26,12 @@ BAY_AREA = {"lat": 37.8, "lon": -122.3}
 
 FORECAST = Forecast(
     current=CurrentConditions(
-        time="2026-01-01T14:00", wind_speed_kt=15.0, wind_gusts_kt=20.0,
+        time="2026-01-01T14:00", day="Thu", wind_speed_kt=15.0, wind_gusts_kt=20.0,
         wind_direction_deg=270.0, wind_direction_compass="W", temperature_f=60.0,
     ),
     hourly=(),
+    available_from="2026-09-16T00:00",
+    available_to="2026-09-17T23:00",
 )
 
 
@@ -50,7 +52,7 @@ def geocoder(monkeypatch):
 
     fetched = []
 
-    async def fake(client, lat, lon, hours, log):
+    async def fake(client, lat, lon, hours, log, start=None):
         fetched.append((lat, lon))
         return FORECAST
 
