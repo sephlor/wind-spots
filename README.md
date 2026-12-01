@@ -1,9 +1,12 @@
 # wind-spots
 
 An [MCP](https://modelcontextprotocol.io) server that returns live wind
-forecasts for wind-sports spots. It resolves free-text spot names — "3rd ave",
+forecasts for wind-sports spots built with Claude. It resolves free-text spot names — "3rd ave",
 "jeri", "los lances" — to launch coordinates, then fetches conditions from
 [Open-Meteo](https://open-meteo.com).
+
+> The hosted server is no longer running. The deployment notes below are kept
+> for anyone running their own.
 
 ## Layout
 
@@ -441,3 +444,7 @@ tomorrow morning?"* The client calls the tool on its own.
 Weather data by [Open-Meteo](https://open-meteo.com) (no API key required),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Every response
 carries the credit, so it travels with the data rather than living only here.
+
+Many of the community spots come from
+[this r/Kiteboarding post](https://www.reddit.com/r/Kiteboarding/s/g7y5LresEP).
+Thanks to everyone who contributed to it.

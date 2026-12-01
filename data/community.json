@@ -3833,33 +3833,6 @@
     }
   },
   {
-    "id": "spot_01M0ETMR8J1YJ7Z2GR8V7QWN38",
-    "name": "Edward Montoya, DMD & Jennifer Kang, DMD",
-    "lat": 35.5540228,
-    "lon": -120.7190541,
-    "slug": "edward-montoya-dmd-jennifer-kang-dmd",
-    "aliases": [],
-    "region": {
-      "country": "US",
-      "state": "CA",
-      "area": "Templeton"
-    },
-    "category": [
-      "kite"
-    ],
-    "tier": "community",
-    "source_refs": [
-      "gmaps:list:ZdcjAsErIFJ5gQ747eAnFaxK1hsg9A",
-      "gmaps:feature:/g/11b5pjkkjf"
-    ],
-    "metadata": {
-      "kind": "unspecified",
-      "is_business": false,
-      "address": "1105 Las Tablas Rd suite c, Templeton, CA 93465",
-      "note": null
-    }
-  },
-  {
     "id": "spot_01M0ETMR8JEJ8CV604V4GXB995",
     "name": "Oval Beach",
     "lat": 42.662948,
